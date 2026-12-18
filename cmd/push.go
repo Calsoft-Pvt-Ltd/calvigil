@@ -141,7 +141,11 @@ func runPush(cmd *cobra.Command, args []string) error {
 
 	ctx, cancel := context.WithTimeout(cmd.Context(), opts.Timeout)
 	defer cancel()
-	return pushReport(ctx, http.DefaultClient, opts, raw, cmd.OutOrStdout(), cmd.ErrOrStderr())
+	// Enterprise uploads carry the full report and an API credential.
+	client := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return pushReport(ctx, client, opts, raw, cmd.OutOrStdout(), cmd.ErrOrStderr())
 }
 
 func resolvePushOptions(opts pushOptions, cfg *config.Config) pushOptions {
@@ -238,6 +242,9 @@ func postEnterpriseJSON(ctx context.Context, client *http.Client, opts pushOptio
 		return fmt.Errorf("push request failed: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return fmt.Errorf("Enterprise returned a redirect (HTTP %d), configure the final --server-url", resp.StatusCode)
+	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {

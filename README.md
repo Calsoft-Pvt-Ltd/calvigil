@@ -141,19 +141,40 @@ An open-source, AI-powered vulnerability scanner CLI for **Go**, **Java**, **Pyt
 
 ## Installation
 
+### Install Script
+
+Install the latest signed release artifact for macOS or Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Calsoft-Pvt-Ltd/calvigil/main/install.sh | sh
+```
+
+Pin a version for repeatable CI or production workstations:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Calsoft-Pvt-Ltd/calvigil/main/install.sh | sh -s -- --version v6.0.0
+```
+
+Install into a directory you control:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Calsoft-Pvt-Ltd/calvigil/main/install.sh | sh -s -- --bin-dir "$HOME/.local/bin"
+```
+
+The installer detects `linux` / `darwin` and `amd64` / `arm64`, downloads the
+matching GitHub Release tarball, verifies `checksums-sha256.txt`, and installs
+the `calvigil` binary.
+
 ### Pre-built Binaries
 
-Download the latest release from [GitHub Releases](https://github.com/Calsoft-Pvt-Ltd/calvigil/releases).
+Download release assets manually from
+[GitHub Releases](https://github.com/Calsoft-Pvt-Ltd/calvigil/releases).
+Tarballs are named `calvigil-<version>-<os>-<arch>.tar.gz`, for example:
 
-**macOS:**
 ```bash
-# Apple Silicon (M1/M2/M3)
-curl -Lo calvigil.tar.gz https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/latest/download/calvigil-darwin-arm64.tar.gz
-tar xzf calvigil.tar.gz && sudo mv calvigil /usr/local/bin/
-
-# Intel
-curl -Lo calvigil.tar.gz https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/latest/download/calvigil-darwin-amd64.tar.gz
-tar xzf calvigil.tar.gz && sudo mv calvigil /usr/local/bin/
+curl -Lo calvigil.tar.gz https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/download/v6.0.0/calvigil-v6.0.0-linux-amd64.tar.gz
+tar xzf calvigil.tar.gz
+sudo mv calvigil /usr/local/bin/
 ```
 
 > **macOS Gatekeeper:** If you see _"calvigil cannot be opened because Apple cannot verify it"_, run the following command to remove the quarantine attribute before running calvigil:
@@ -161,26 +182,20 @@ tar xzf calvigil.tar.gz && sudo mv calvigil /usr/local/bin/
 > xattr -dr com.apple.quarantine ./calvigil
 > ```
 
-**Linux:**
-```bash
-curl -Lo calvigil.tar.gz https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/latest/download/calvigil-linux-amd64.tar.gz
-tar xzf calvigil.tar.gz && sudo mv calvigil /usr/local/bin/
-```
-
 **Debian / Ubuntu (.deb):**
 ```bash
-curl -Lo calvigil.deb https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/latest/download/calvigil_<version>_amd64.deb
+curl -Lo calvigil.deb https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/download/v6.0.0/calvigil_6.0.0_amd64.deb
 sudo dpkg -i calvigil.deb
 ```
 
 **RHEL / CentOS / Fedora (.rpm):**
 ```bash
-curl -Lo calvigil.rpm https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/latest/download/calvigil-<version>-1.x86_64.rpm
+curl -Lo calvigil.rpm https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/download/v6.0.0/calvigil-6.0.0-1.x86_64.rpm
 sudo rpm -i calvigil.rpm
 ```
 
 **Windows:**
-Download `calvigil-windows-amd64.zip` from [Releases](https://github.com/Calsoft-Pvt-Ltd/calvigil/releases), extract, and add to your PATH.
+Download `calvigil-<version>-windows-amd64.zip` from [Releases](https://github.com/Calsoft-Pvt-Ltd/calvigil/releases), extract, and add to your PATH.
 
 ### Docker
 

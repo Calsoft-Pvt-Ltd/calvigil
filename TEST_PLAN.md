@@ -1,14 +1,52 @@
-# Comprehensive Test Plan — calvigil Feature Implementation
+# Calvigil scanner regression suite
 
-## Scope
-Testing the 5 features implemented today:
-1. License Compliance Scanning
-2. SPDX 2.3 SBOM Reporter
-3. Offline Vulnerability Cache
-4. Helm Chart IaC Scanning
-5. Enhanced Secret Scanning (SEC-026 to SEC-029)
+Run `make regression` from the scanner repository root. Use the Go toolchain
+specified in [go.mod](go.mod), a C compiler for the race detector, and Chrome
+or Chromium with its sandbox available to a non-root user. If the browser is
+outside the usual locations, set `CHROME_PATH` to its executable. Dependency
+downloads and the Go advisory database require network access.
 
----
+| Make target | What it checks |
+| --- | --- |
+| `make lint` | Go vet for production code, unit tests and tagged CLI tests |
+| `make audit` | Module checksums, tidy module files, and govulncheck for both reachable code and required modules |
+| `make test-coverage` | Fresh race-enabled tests in `internal`, `cmd` and `pkg`, with at least 80% overall statement coverage |
+| `make test-integration` | A fresh CLI binary running against fixtures and local services |
+
+The full target and CI set `CALVIGIL_TEST_PDF_CHROME=1`. Set it for either
+individual test target to require PDF rendering. Inspect coverage with
+`go tool cover -html=coverage.out`. Use `COVERAGE_FILE=/path/to/file` to keep
+an earlier profile.
+
+[GitHub Actions](.github/workflows/ci.yml) runs the four targets in parallel
+on pushes and pull requests to `main` or `develop`, and on manual dispatch.
+All four must pass before the Linux and macOS amd64/arm64 and Windows amd64
+builds start. The unit job retains the coverage profile for 30 days.
+
+## Automated feature coverage
+
+| Feature | Evidence checked |
+| --- | --- |
+| CLI and configuration | Version, help, missing arguments, config round trips, key masking, environment precedence, legacy migration and storage errors |
+| Dependency inventory | Manifest and lockfile parsers, direct and transitive packages, package URLs, licenses, integrity checks and consistency |
+| Advisory matching | Source selection, aggregation, severity, CVSS enrichment, KEV, reachability, cache separation and expiry |
+| Code analysis | Custom rule trust, test-file filtering, Semgrep output, AI provider selection, structured findings and offline behavior |
+| Specialized scanners | IaC and Helm findings, license risks, compiled Go inventory, archive parsing, Syft inventory and missing tools |
+| Supply Chain Guard | Scan two local inventories, compare reports, verify new and downgraded dependencies and the resulting decision |
+| Reports | Table, JSON, SARIF, CycloneDX, OpenVEX, SPDX, HTML and Chrome PDF output, private file replacement and failure safety |
+| Enterprise integration | Public report decoder, exact request body and headers, policy gate, evaluation without upload, redirect refusal and rejection of other export formats |
+
+The [CLI tests](tests/integration) give each test a temporary working directory,
+home and file-based credential store. The suite uses synthetic data, local
+model and Enterprise servers, and stand-ins for Syft and Semgrep. It needs no
+tenant or provider credentials. Some license tests query public registries and
+can skip if those services are unreachable. Check the verbose test log for
+skips. Use the [manual suite](docs/MANUAL_TEST_SUITE.md) for release checks
+against installed tools, real registries, live providers and a test tenant.
+
+## Detailed test cases
+
+The following tables cover selected unit and integration scenarios.
 
 ## 1. License Package (`internal/license/`)
 
@@ -108,7 +146,6 @@ Testing the 5 features implemented today:
 ## Code Quality Issues to Audit
 - Duplicate pattern rules between Helm IAC and Kubernetes IAC
 - normalizeID O(n) iteration over maps
-- Cache key collision potential
 - SPDX `seen` map logic when Packages populated
 - IAC-022 regex matching ANY image line (false positive risk)
 - Thread safety of cache operations

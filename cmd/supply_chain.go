@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/models"
+	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/reporter"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/supplychain"
 	"github.com/jedib0t/go-pretty/v6/table"
 	"github.com/spf13/cobra"
@@ -61,27 +61,19 @@ func runSupplyChainDiff(cmd *cobra.Command, _ []string) error {
 	}
 	risk := supplychain.DiffReports(contextFromCommand(cmd), baseline, target)
 
-	var w io.Writer = os.Stdout
-	if supplyChainDiffOpts.OutputFile != "" {
-		file, err := os.OpenFile(supplyChainDiffOpts.OutputFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-		if err != nil {
-			return fmt.Errorf("cannot create output file: %w", err)
+	return reporter.WriteOutput(supplyChainDiffOpts.OutputFile, func(w io.Writer) error {
+		switch strings.ToLower(supplyChainDiffOpts.Format) {
+		case "json":
+			enc := json.NewEncoder(w)
+			enc.SetIndent("", "  ")
+			return enc.Encode(risk)
+		case "table", "":
+			printSupplyChainDiffTable(w, risk)
+			return nil
+		default:
+			return fmt.Errorf("unsupported supply-chain diff format %q", supplyChainDiffOpts.Format)
 		}
-		defer file.Close()
-		w = file
-	}
-
-	switch strings.ToLower(supplyChainDiffOpts.Format) {
-	case "json":
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		return enc.Encode(risk)
-	case "table", "":
-		printSupplyChainDiffTable(w, risk)
-		return nil
-	default:
-		return fmt.Errorf("unsupported supply-chain diff format %q", supplyChainDiffOpts.Format)
-	}
+	})
 }
 
 func contextFromCommand(cmd *cobra.Command) context.Context {

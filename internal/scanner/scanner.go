@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -547,18 +549,9 @@ func (s *Scanner) scanSemgrep(ctx context.Context) ([]models.Vulnerability, []st
 
 // writeReport sends the scan result to the appropriate output.
 func (s *Scanner) writeReport(result *models.ScanResult) error {
-	var w io.Writer = os.Stdout
-
-	if s.opts.OutputFile != "" {
-		f, err := os.Create(s.opts.OutputFile)
-		if err != nil {
-			return fmt.Errorf("cannot create output file: %w", err)
-		}
-		defer f.Close()
-		w = f
-	}
-
-	return s.reporter.Report(result, w)
+	return reporter.WriteOutput(s.opts.OutputFile, func(w io.Writer) error {
+		return s.reporter.Report(result, w)
+	})
 }
 
 // filterBySeverity filters vulnerabilities to only include those at or above the minimum severity.
@@ -721,6 +714,18 @@ type enricher interface {
 	EnrichVulnerabilities(ctx context.Context, vulns []models.Vulnerability, projectPath string, verbose bool) []models.Vulnerability
 }
 
+// Empty URLs select the analyzers' built-in localhost defaults.
+func localModelURL(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
+		return false
+	}
+	return strings.EqualFold(u.Hostname(), "localhost") || net.ParseIP(u.Hostname()).IsLoopback()
+}
+
 // resolveAIProvider determines which AI provider to use.
 // Returns "openai", "ollama", "lmstudio", or "" (none available).
 func (s *Scanner) resolveAIProvider() string {
@@ -731,18 +736,24 @@ func (s *Scanner) resolveAIProvider() string {
 
 	switch provider {
 	case "ollama":
+		if endpoint, _ := s.ollamaSettings(); s.opts.Offline && !localModelURL(endpoint) {
+			return ""
+		}
 		return "ollama"
 	case "lmstudio":
+		if endpoint, _ := s.lmstudioSettings(); s.opts.Offline && !localModelURL(endpoint) {
+			return ""
+		}
 		return "lmstudio"
 	case "openai":
-		if s.cfg.OpenAIKey != "" {
+		if !s.opts.Offline && s.cfg.OpenAIKey != "" {
 			return "openai"
 		}
 		return ""
 	default: // auto
 		// Prefer Ollama if configured and reachable
 		url, model := s.ollamaSettings()
-		if model != "" {
+		if model != "" && (!s.opts.Offline || localModelURL(url)) {
 			ol := analyzer.NewOllamaAnalyzer(url, model)
 			if ol.Available() {
 				return "ollama"
@@ -750,14 +761,14 @@ func (s *Scanner) resolveAIProvider() string {
 		}
 		// Try LM Studio if configured and reachable
 		lmsURL, lmsModel := s.lmstudioSettings()
-		if lmsModel != "" {
+		if lmsModel != "" && (!s.opts.Offline || localModelURL(lmsURL)) {
 			lms := analyzer.NewLMStudioAnalyzer(lmsURL, lmsModel)
 			if lms.Available() {
 				return "lmstudio"
 			}
 		}
 		// Fall back to OpenAI if key is available
-		if s.cfg.OpenAIKey != "" {
+		if !s.opts.Offline && s.cfg.OpenAIKey != "" {
 			return "openai"
 		}
 		return ""

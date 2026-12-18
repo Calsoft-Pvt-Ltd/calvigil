@@ -2,6 +2,9 @@
 .github
 .agents
 .codex
+**/.env
+**/.calvigil.json
+**/.calvigil-secrets.json
 bin
 dist
 .gocache

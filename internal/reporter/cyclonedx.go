@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -111,35 +112,33 @@ func (r *CycloneDXReporter) Report(result *models.ScanResult, w io.Writer) error
 		},
 	}
 
-	// Build component inventory from packages in vulnerabilities
-	componentMap := make(map[string]*cdxComponent)
-	for _, v := range result.Vulnerabilities {
-		if v.Package.Name == "" {
-			continue
+	// Include the full inventory, even when no vulnerabilities were found.
+	// Older reports can also carry packages only on individual findings.
+	seen := make(map[string]bool)
+	addComponent := func(pkg models.Package) string {
+		if pkg.Name == "" {
+			return ""
 		}
-		key := v.Package.PURL
-		if key == "" {
-			key = v.Package.Name + "@" + v.Package.Version
+		pkg.EnsurePURL()
+		ref := pkg.PURL
+		if ref == "" {
+			ref = pkg.Name + "@" + pkg.Version
 		}
-		if _, exists := componentMap[key]; !exists {
-			comp := &cdxComponent{
-				Type:    "library",
-				BOMRef:  key,
-				Name:    v.Package.Name,
-				Version: v.Package.Version,
-				PURL:    v.Package.PURL,
+		if !seen[ref] {
+			scope := "required"
+			if pkg.Indirect {
+				scope = "optional"
 			}
-			if v.Package.Indirect {
-				comp.Scope = "optional"
-			} else {
-				comp.Scope = "required"
-			}
-			componentMap[key] = comp
+			bom.Components = append(bom.Components, cdxComponent{
+				Type: "library", BOMRef: ref, Name: pkg.Name,
+				Version: pkg.Version, PURL: pkg.PURL, Scope: scope,
+			})
+			seen[ref] = true
 		}
+		return ref
 	}
-
-	for _, comp := range componentMap {
-		bom.Components = append(bom.Components, *comp)
+	for _, pkg := range result.Packages {
+		addComponent(pkg)
 	}
 
 	// Build vulnerability entries
@@ -169,11 +168,7 @@ func (r *CycloneDXReporter) Report(result *models.ScanResult, w io.Writer) error
 		}
 
 		// Affects
-		if v.Package.Name != "" {
-			ref := v.Package.PURL
-			if ref == "" {
-				ref = v.Package.Name + "@" + v.Package.Version
-			}
+		if ref := addComponent(v.Package); ref != "" {
 			affects := cdxAffects{
 				Ref: ref,
 				Versions: []cdxVersion{
@@ -203,6 +198,9 @@ func (r *CycloneDXReporter) Report(result *models.ScanResult, w io.Writer) error
 		bom.Vulnerabilities = append(bom.Vulnerabilities, cdxVuln)
 	}
 
+	slices.SortFunc(bom.Components, func(a, b cdxComponent) int {
+		return strings.Compare(a.BOMRef, b.BOMRef)
+	})
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(bom)

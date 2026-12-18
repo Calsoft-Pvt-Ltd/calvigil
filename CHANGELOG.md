@@ -5,6 +5,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [Unreleased]
+
+### Added
+- Portable `install.sh` installer for macOS and Linux GitHub Release tarballs, with OS/architecture detection, pinned release support, custom install directory support, and SHA256 verification against `checksums-sha256.txt`.
+
+### Changed
+- Release checksum generation is deterministic and installation docs now use the installer or versioned release asset names.
+
+---
+
 ## [6.0.0] — 2026-07-07
 
 ### Added

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,7 +13,12 @@ import (
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/license"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/models"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/reporter"
+	"github.com/Calsoft-Pvt-Ltd/calvigil/tests/testenv"
 )
+
+func TestMain(m *testing.M) {
+	os.Exit(testenv.Run(m))
+}
 
 func init() {
 	license.SetResolverForTesting(func(_ context.Context, pkg models.Package) string {
@@ -91,10 +95,13 @@ func TestWriteReport_OverwritesExistingFile(t *testing.T) {
 	if strings.Contains(string(data), "old junk") {
 		t.Error("expected file to be truncated")
 	}
-	// Note: O_WRONLY|O_CREATE|O_TRUNC keeps the existing file's perm bits.
-	// On a freshly truncated existing file we do NOT expect perms to
-	// change. The primary protection is for newly-created files (covered
-	// by TestWriteReport_ToFile). This test just asserts truncation.
+	info, err := os.Stat(outFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("replacement report mode = %o, want 0600", info.Mode().Perm())
+	}
 }
 
 func TestWriteReport_InvalidPath(t *testing.T) {
@@ -195,7 +202,7 @@ func TestRunScan_MinimalProject(t *testing.T) {
 	rootCmd.SetOut(new(bytes.Buffer))
 	rootCmd.SetErr(new(bytes.Buffer))
 	rootCmd.SetArgs([]string{"scan", dir, "--format", "json", "--output", outFile,
-		"--skip-ai", "--skip-semgrep", "--no-cache"})
+		"--offline", "--skip-ai", "--skip-semgrep", "--no-cache"})
 	err := rootCmd.Execute()
 	if err != nil {
 		t.Fatalf("scan error: %v", err)
@@ -284,12 +291,13 @@ func TestRunScanBinary_EmptyDir(t *testing.T) {
 }
 
 func TestRunScanImage_NoSyft(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	rootCmd.SetOut(new(bytes.Buffer))
 	rootCmd.SetErr(new(bytes.Buffer))
 	rootCmd.SetArgs([]string{"scan-image", "alpine:latest"})
 	err := rootCmd.Execute()
 	if err == nil {
-		t.Skip("syft is installed, skipping no-syft test")
+		t.Fatal("expected missing Syft error")
 	}
 	if !strings.Contains(err.Error(), "syft") {
 		t.Errorf("expected syft error, got: %v", err)
@@ -440,31 +448,18 @@ func TestExecute_Help(t *testing.T) {
 
 func TestRunScanBinary_WithGoBinary(t *testing.T) {
 	dir := t.TempDir()
-	// Use a separate dir for HOME that won't get go module cache
-	homeDir, err := os.MkdirTemp("", "calvigil-test-home-*")
+	t.Setenv("HOME", dir)
+	// The running test executable is already a Go binary. The integration
+	// suite separately builds and scans the production CLI.
+	binPath, err := os.Executable()
 	if err != nil {
-		t.Fatalf("cannot create temp home: %v", err)
-	}
-	defer os.RemoveAll(homeDir)
-	t.Setenv("HOME", homeDir)
-	t.Setenv("GOMODCACHE", filepath.Join(os.TempDir(), "go-mod-cache-test"))
-
-	// Build the calvigil binary itself — it has real dependencies
-	binPath := filepath.Join(dir, "calvigil")
-	projRoot, _ := os.Getwd()
-	if filepath.Base(projRoot) == "cmd" {
-		projRoot = filepath.Dir(projRoot)
-	}
-	cmd := exec.Command("go", "build", "-o", binPath, ".")
-	cmd.Dir = projRoot
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Skipf("cannot build Go binary: %v\n%s", err, out)
+		t.Fatal(err)
 	}
 
 	outFile := filepath.Join(dir, "report.json")
 	rootCmd.SetOut(new(bytes.Buffer))
 	rootCmd.SetErr(new(bytes.Buffer))
-	rootCmd.SetArgs([]string{"scan-binary", binPath, "--format", "json", "--output", outFile, "--verbose"})
+	rootCmd.SetArgs([]string{"scan-binary", binPath, "--offline", "--format", "json", "--output", outFile, "--verbose"})
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatalf("scan-binary error: %v", err)
 	}
@@ -493,7 +488,7 @@ func TestRunScan_Verbose(t *testing.T) {
 	rootCmd.SetOut(new(bytes.Buffer))
 	rootCmd.SetErr(new(bytes.Buffer))
 	rootCmd.SetArgs([]string{"scan", dir, "--format", "json", "--output", outFile,
-		"--skip-ai", "--skip-semgrep", "--no-cache", "--verbose"})
+		"--offline", "--skip-ai", "--skip-semgrep", "--no-cache", "--verbose"})
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatalf("scan error: %v", err)
 	}
@@ -535,7 +530,7 @@ func TestRunScan_WithDepsAndLicense(t *testing.T) {
 	rootCmd.SetOut(new(bytes.Buffer))
 	rootCmd.SetErr(new(bytes.Buffer))
 	rootCmd.SetArgs([]string{"scan", dir, "--format", "json", "--output", outFile,
-		"--skip-ai", "--skip-semgrep", "--no-cache", "--check-licenses"})
+		"--offline", "--skip-ai", "--skip-semgrep", "--no-cache", "--check-licenses"})
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatalf("scan error: %v", err)
 	}
@@ -550,7 +545,7 @@ func TestRunScan_WithSeverity(t *testing.T) {
 	rootCmd.SetOut(new(bytes.Buffer))
 	rootCmd.SetErr(new(bytes.Buffer))
 	rootCmd.SetArgs([]string{"scan", dir, "--format", "json", "--output", outFile,
-		"--skip-ai", "--skip-semgrep", "--no-cache", "--severity", "critical"})
+		"--offline", "--skip-ai", "--skip-semgrep", "--no-cache", "--severity", "critical"})
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatalf("scan error: %v", err)
 	}
@@ -565,7 +560,7 @@ func TestRunScan_WithIntegrity(t *testing.T) {
 	rootCmd.SetOut(new(bytes.Buffer))
 	rootCmd.SetErr(new(bytes.Buffer))
 	rootCmd.SetArgs([]string{"scan", dir, "--format", "json", "--output", outFile,
-		"--skip-ai", "--skip-semgrep", "--no-cache", "--verify-integrity"})
+		"--offline", "--skip-ai", "--skip-semgrep", "--no-cache", "--verify-integrity"})
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatalf("scan error: %v", err)
 	}
@@ -595,7 +590,7 @@ func TestRunScan_NoCwdArgs(t *testing.T) {
 	rootCmd.SetErr(new(bytes.Buffer))
 	// No path argument — runScan should use cwd.
 	rootCmd.SetArgs([]string{"scan", "--format", "json", "--output", outFile,
-		"--skip-ai", "--skip-semgrep", "--no-cache"})
+		"--offline", "--skip-ai", "--skip-semgrep", "--no-cache"})
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatalf("scan error: %v", err)
 	}
@@ -610,7 +605,7 @@ func TestRunScan_SARIFFormat(t *testing.T) {
 	rootCmd.SetOut(new(bytes.Buffer))
 	rootCmd.SetErr(new(bytes.Buffer))
 	rootCmd.SetArgs([]string{"scan", dir, "--format", "sarif", "--output", outFile,
-		"--skip-ai", "--skip-semgrep", "--no-cache"})
+		"--offline", "--skip-ai", "--skip-semgrep", "--no-cache"})
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatalf("scan error: %v", err)
 	}
@@ -629,7 +624,7 @@ func TestRunScan_CycloneDXFormat(t *testing.T) {
 	rootCmd.SetOut(new(bytes.Buffer))
 	rootCmd.SetErr(new(bytes.Buffer))
 	rootCmd.SetArgs([]string{"scan", dir, "--format", "cyclonedx", "--output", outFile,
-		"--skip-ai", "--skip-semgrep", "--no-cache"})
+		"--offline", "--skip-ai", "--skip-semgrep", "--no-cache"})
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatalf("scan error: %v", err)
 	}

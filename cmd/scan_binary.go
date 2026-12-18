@@ -189,6 +189,7 @@ func runScanBinary(cmd *cobra.Command, args []string) error {
 		ProjectPath:     absPath,
 		Ecosystems:      ecosystems,
 		TotalPackages:   len(scanResult.Packages),
+		Packages:        scanResult.Packages,
 		Vulnerabilities: vulns,
 		ScannedAt:       start,
 		Duration:        time.Since(start),

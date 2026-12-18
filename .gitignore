@@ -25,6 +25,7 @@ Thumbs.db
 
 # Config (contains API keys)
 .calvigil.json
+.calvigil-secrets.json
 .env
 
 # Temporary files

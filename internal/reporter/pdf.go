@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/models"
-	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/pdfcpu/pdfcpu/pkg/api"
 	pdfcpu "github.com/pdfcpu/pdfcpu/pkg/pdfcpu"
@@ -63,7 +62,10 @@ func ChromeAvailable() bool {
 }
 
 func (r *PDFReporter) Report(result *models.ScanResult, w io.Writer) error {
-	chrome := chromePath()
+	return renderPDF(result, w, chromePath())
+}
+
+func renderPDF(result *models.ScanResult, w io.Writer, chrome string) error {
 	if chrome == "" {
 		return fmt.Errorf(
 			"Google Chrome or Chromium is required for PDF output but was not found\n\n" +
@@ -141,7 +143,7 @@ func renderPDFWithChrome(chrome, htmlPath, outPath string, data pdfReportData) e
 		chromedp.ExecPath(chrome),
 		chromedp.Flag("headless", true),
 		chromedp.Flag("disable-gpu", true),
-		chromedp.Flag("no-sandbox", true),
+		chromedp.Flag("no-sandbox", false),
 		chromedp.Flag("disable-software-rasterizer", true),
 		chromedp.Flag("run-all-compositor-stages-before-draw", true),
 	)
@@ -154,28 +156,22 @@ func renderPDFWithChrome(chrome, htmlPath, outPath string, data pdfReportData) e
 	ctx, cancel = context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
-	var pdfData []byte
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(fileURL.String()),
 		chromedp.Sleep(800*time.Millisecond),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			out, stream, err := page.PrintToPDF().
-				WithPrintBackground(true).
-				WithDisplayHeaderFooter(true).
-				WithHeaderTemplate(pdfHeaderTemplate(data)).
-				WithFooterTemplate(pdfFooterTemplate()).
-				WithPreferCSSPageSize(true).
-				WithGenerateTaggedPDF(true).
-				WithGenerateDocumentOutline(true).
-				Do(ctx)
-			if stream != "" {
-				return fmt.Errorf("unexpected streamed PDF output")
-			}
-			pdfData = out
-			return err
-		}),
 	); err != nil {
-		return fmt.Errorf("Chrome PDF rendering failed: %w\nUsed binary: %s", err, chrome)
+		return fmt.Errorf("load PDF source in Chrome: %w (binary %s)", err, chrome)
+	}
+
+	pdfData, err := chromedp.Run(ctx, chromedp.PrintToPDF(
+		chromedp.PDFPrintBackground(),
+		chromedp.PDFHeaderTemplate(pdfHeaderTemplate(data)),
+		chromedp.PDFFooterTemplate(pdfFooterTemplate()),
+		chromedp.PDFPreferCSSPageSize(),
+		chromedp.PDFOutlineAndTagged(),
+	))
+	if err != nil {
+		return fmt.Errorf("Chrome PDF rendering failed: %w (binary %s)", err, chrome)
 	}
 
 	if len(pdfData) == 0 {
@@ -188,6 +184,7 @@ func renderPDFWithChrome(chrome, htmlPath, outPath string, data pdfReportData) e
 }
 
 func postProcessPDF(inPath, outPath string, data pdfReportData) error {
+	ctx := context.Background()
 	conf := model.NewDefaultConfiguration()
 	conf.ValidationMode = model.ValidationRelaxed
 
@@ -201,21 +198,24 @@ func postProcessPDF(inPath, outPath string, data pdfReportData) error {
 		{Title: "Dependency vulnerabilities", PageFrom: 6},
 		{Title: "Code analysis findings and scanner warnings", PageFrom: 7},
 	}
-	if err := api.AddBookmarksFile(inPath, bookmarkPath, bookmarks, true, conf); err != nil {
+	if err := api.AddBookmarksFile(ctx, inPath, bookmarkPath, bookmarks, true, conf); err != nil {
 		return fmt.Errorf("add PDF bookmarks: %w", err)
 	}
 
 	properties := map[string]string{
-		"Title":    data.Title + " - " + data.ProjectName,
-		"Author":   "Calvigil",
-		"Subject":  "Software supply-chain security scan report",
-		"Keywords": "calvigil,security,sbom,supply-chain,vulnerability,license,ai-code-smells",
-		"Creator":  "Calvigil OSS PDF reporter",
+		"Title":   data.Title + " - " + data.ProjectName,
+		"Author":  "Calvigil",
+		"Subject": "Software supply-chain security scan report",
+		"Creator": "Calvigil OSS PDF reporter",
 	}
-	if err := api.AddPropertiesFile(bookmarkPath, outPath, properties, conf); err != nil {
+	if err := api.AddPropertiesFile(ctx, bookmarkPath, outPath, properties, conf); err != nil {
 		return fmt.Errorf("add PDF metadata: %w", err)
 	}
-	if err := api.ValidateFile(outPath, conf); err != nil {
+	keywords := []string{"calvigil", "security", "sbom", "supply-chain", "vulnerability", "license", "ai-code-smells"}
+	if err := api.AddKeywordsFile(ctx, outPath, "", keywords, conf); err != nil {
+		return fmt.Errorf("add PDF keywords: %w", err)
+	}
+	if err := api.ValidateFile(ctx, outPath, conf, nil); err != nil {
 		return fmt.Errorf("validate generated PDF: %w", err)
 	}
 	return nil

@@ -2,8 +2,10 @@ package reporter
 
 import (
 	"io"
+	"os"
 	"sync"
 
+	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/fsutil"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/models"
 )
 
@@ -51,4 +53,15 @@ func ForFormat(format string) Reporter {
 		return &TableReporter{}
 	}
 	return factory()
+}
+
+// WriteOutput shares the same private file handling across all report formats.
+func WriteOutput(path string, render func(io.Writer) error) error {
+	if path == "" {
+		return render(os.Stdout)
+	}
+	if path == os.DevNull {
+		return render(io.Discard)
+	}
+	return fsutil.WritePrivateFile(path, render)
 }

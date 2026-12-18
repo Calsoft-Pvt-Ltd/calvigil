@@ -2,8 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"io"
-	"os"
 	"strings"
 
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/config"
@@ -104,18 +102,5 @@ func runScanImage(cmd *cobra.Command, args []string) error {
 			models.Severity(strings.ToUpper(imageOpts.severity)))
 	}
 
-	// Report
-	var w io.Writer = os.Stdout
-	if imageOpts.outputFile != "" {
-		// 0600: reports may contain sensitive data (CVEs, package inventories).
-		f, err := os.OpenFile(imageOpts.outputFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-		if err != nil {
-			return fmt.Errorf("cannot create output file: %w", err)
-		}
-		defer f.Close()
-		w = f
-	}
-
-	rep := reporter.ForFormat(imageOpts.format)
-	return rep.Report(result, w)
+	return writeReport(reporter.ForFormat(imageOpts.format), result, imageOpts.outputFile)
 }

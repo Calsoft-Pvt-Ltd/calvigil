@@ -3,8 +3,11 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/fsutil"
 )
 
 const (
@@ -61,9 +64,9 @@ func configFilePath() (string, error) {
 	return filepath.Join(home, configFileName), nil
 }
 
-// Load reads config from disk and the secret store, then overlays any
-// matching environment variables (which always take precedence).
-func Load() (*Config, error) {
+// loadStored reads only persisted settings. In particular, config set must
+// never copy temporary environment credentials into persistent storage.
+func loadStored() (*Config, error) {
 	cfg := &Config{
 		OpenAIModel: "gpt-4",
 	}
@@ -71,47 +74,65 @@ func Load() (*Config, error) {
 	// Read non-secrets + any legacy inline secrets from ~/.calvigil.json.
 	var fc fileConfig
 	cfgPath, err := configFilePath()
-	if err == nil {
-		data, readErr := os.ReadFile(cfgPath)
-		if readErr == nil {
-			_ = json.Unmarshal(data, &fc)
-			if fc.OpenAIModel != "" {
-				cfg.OpenAIModel = fc.OpenAIModel
-			}
-			cfg.OllamaURL = fc.OllamaURL
-			cfg.OllamaModel = fc.OllamaModel
-			cfg.LMStudioURL = fc.LMStudioURL
-			cfg.LMStudioModel = fc.LMStudioModel
-			cfg.EnterpriseURL = fc.EnterpriseURL
-			cfg.OSSIndexUser = fc.OSSIndexUser
-			cfg.OpenAIKey = fc.LegacyOpenAIKey
-			cfg.NVDKey = fc.LegacyNVDKey
-			cfg.GitHubToken = fc.LegacyGitHubToken
-			cfg.OSSIndexToken = fc.LegacyOSSIndex
-			cfg.EnterpriseKey = fc.LegacyEnterprise
+	if err != nil {
+		// A scanner without a home directory can still use env settings.
+		return cfg, nil
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("cannot read config: %w", err)
+	}
+	if len(data) != 0 {
+		if err := json.Unmarshal(data, &fc); err != nil {
+			return nil, fmt.Errorf("cannot parse config: %w", err)
 		}
+		if fc.OpenAIModel != "" {
+			cfg.OpenAIModel = fc.OpenAIModel
+		}
+		cfg.OllamaURL = fc.OllamaURL
+		cfg.OllamaModel = fc.OllamaModel
+		cfg.LMStudioURL = fc.LMStudioURL
+		cfg.LMStudioModel = fc.LMStudioModel
+		cfg.EnterpriseURL = fc.EnterpriseURL
+		cfg.OSSIndexUser = fc.OSSIndexUser
+		cfg.OpenAIKey = fc.LegacyOpenAIKey
+		cfg.NVDKey = fc.LegacyNVDKey
+		cfg.GitHubToken = fc.LegacyGitHubToken
+		cfg.OSSIndexToken = fc.LegacyOSSIndex
+		cfg.EnterpriseKey = fc.LegacyEnterprise
 	}
 
 	// Pull secrets from the secret store; these win over any legacy
 	// plaintext values still sitting in the config file.
-	if openai, nvd, gh, ossToken, enterpriseKey, serr := loadSecrets(); serr == nil {
-		if openai != "" {
-			cfg.OpenAIKey = openai
-		}
-		if nvd != "" {
-			cfg.NVDKey = nvd
-		}
-		if gh != "" {
-			cfg.GitHubToken = gh
-		}
-		if ossToken != "" {
-			cfg.OSSIndexToken = ossToken
-		}
-		if enterpriseKey != "" {
-			cfg.EnterpriseKey = enterpriseKey
-		}
+	openai, nvd, gh, ossToken, enterpriseKey, err := loadSecrets()
+	if err != nil {
+		return nil, fmt.Errorf("cannot read stored credentials: %w", err)
 	}
+	if openai != "" {
+		cfg.OpenAIKey = openai
+	}
+	if nvd != "" {
+		cfg.NVDKey = nvd
+	}
+	if gh != "" {
+		cfg.GitHubToken = gh
+	}
+	if ossToken != "" {
+		cfg.OSSIndexToken = ossToken
+	}
+	if enterpriseKey != "" {
+		cfg.EnterpriseKey = enterpriseKey
+	}
+	return cfg, nil
+}
 
+// Load reads config from disk and the secret store, then overlays any
+// matching environment variables (which always take precedence).
+func Load() (*Config, error) {
+	cfg, err := loadStored()
+	if err != nil {
+		return nil, err
+	}
 	// Environment variables override everything.
 	if v := os.Getenv("OPENAI_API_KEY"); v != "" {
 		cfg.OpenAIKey = v
@@ -181,10 +202,6 @@ func Save(cfg *Config) error {
 	if err != nil {
 		return fmt.Errorf("cannot marshal config: %w", err)
 	}
-	if err := os.WriteFile(cfgPath, data, 0o600); err != nil {
-		return fmt.Errorf("cannot write config file: %w", err)
-	}
-
 	if err := saveSecret(secretKeyOpenAI, cfg.OpenAIKey); err != nil {
 		return fmt.Errorf("cannot save openai key: %w", err)
 	}
@@ -200,12 +217,16 @@ func Save(cfg *Config) error {
 	if err := saveSecret(secretKeyEnterprise, cfg.EnterpriseKey); err != nil {
 		return fmt.Errorf("cannot save enterprise api key: %w", err)
 	}
-	return nil
+	// Keep legacy credentials in place until the store has accepted them.
+	return fsutil.WritePrivateFile(cfgPath, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
 }
 
 // Set updates a single config key and saves.
 func Set(key, value string) error {
-	cfg, err := Load()
+	cfg, err := loadStored()
 	if err != nil {
 		return err
 	}

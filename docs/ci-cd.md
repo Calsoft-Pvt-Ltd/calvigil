@@ -30,14 +30,21 @@ These apply to every CI platform:
 | Use `--skip-ai` on PR builds | Avoid spending LLM tokens on every push |
 | Use `--format sarif` or `--format json` | Machine-readable output for code-scanning dashboards |
 | Use `--no-cache` or cache `~/.calvigil/cache/` | Runners are ephemeral; either skip the cache or persist it between builds |
-| Pin a calvigil version in production pipelines | Reproducible builds (`releases/download/v5.0.0/...` instead of `latest`) |
+| Pin a calvigil version in production pipelines | Reproducible builds (`install.sh --version v6.0.0` instead of resolving the latest release) |
 
 ### Installing calvigil in any Linux CI runner
 
 ```bash
-curl -Lo calvigil.tar.gz https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/latest/download/calvigil-linux-amd64.tar.gz
-tar xzf calvigil.tar.gz
-sudo mv calvigil /usr/local/bin/   # or move to a PATH dir you control
+curl -fsSL https://raw.githubusercontent.com/Calsoft-Pvt-Ltd/calvigil/main/install.sh | sh -s -- --bin-dir "$HOME/.local/bin"
+export PATH="$HOME/.local/bin:$PATH"
+calvigil version
+```
+
+Pin the installed version in production pipelines:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Calsoft-Pvt-Ltd/calvigil/main/install.sh | sh -s -- --version v6.0.0 --bin-dir "$HOME/.local/bin"
+export PATH="$HOME/.local/bin:$PATH"
 calvigil version
 ```
 
@@ -104,8 +111,9 @@ jobs:
 
       - name: Install calvigil
         run: |
-          curl -Lo calvigil.tar.gz https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/latest/download/calvigil-linux-amd64.tar.gz
-          tar xzf calvigil.tar.gz && sudo mv calvigil /usr/local/bin/
+          curl -fsSL https://raw.githubusercontent.com/Calsoft-Pvt-Ltd/calvigil/main/install.sh | sh -s -- --bin-dir "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/calvigil" version
 
       - name: Run dependency scan
         env:
@@ -145,8 +153,9 @@ jobs:
 
       - name: Install calvigil
         run: |
-          curl -Lo calvigil.tar.gz https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/latest/download/calvigil-linux-amd64.tar.gz
-          tar xzf calvigil.tar.gz && sudo mv calvigil /usr/local/bin/
+          curl -fsSL https://raw.githubusercontent.com/Calsoft-Pvt-Ltd/calvigil/main/install.sh | sh -s -- --bin-dir "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/calvigil" version
 
       - name: Scan
         run: calvigil scan . --skip-ai --format json --output calvigil.json
@@ -186,8 +195,9 @@ jobs:
 
       - name: Install calvigil + semgrep
         run: |
-          curl -Lo calvigil.tar.gz https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/latest/download/calvigil-linux-amd64.tar.gz
-          tar xzf calvigil.tar.gz && sudo mv calvigil /usr/local/bin/
+          curl -fsSL https://raw.githubusercontent.com/Calsoft-Pvt-Ltd/calvigil/main/install.sh | sh -s -- --bin-dir "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/calvigil" version
           pip install semgrep
 
       - name: Full scan (deps + AI + SAST + licenses + integrity)
@@ -254,8 +264,7 @@ calvigil-scan:
     CALVIGIL_SECRET_BACKEND: "file"
   before_script:
     - apt-get update -qq && apt-get install -y -qq curl ca-certificates
-    - curl -Lo calvigil.tar.gz https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/latest/download/calvigil-linux-amd64.tar.gz
-    - tar xzf calvigil.tar.gz && mv calvigil /usr/local/bin/
+    - curl -fsSL https://raw.githubusercontent.com/Calsoft-Pvt-Ltd/calvigil/main/install.sh | sh -s -- --bin-dir /usr/local/bin
   script:
     - calvigil scan . --skip-ai --format json --output gl-dependency-scanning-report.json
   artifacts:
@@ -276,8 +285,7 @@ calvigil-gate:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   before_script:
     - apt-get update -qq && apt-get install -y -qq curl jq ca-certificates
-    - curl -Lo calvigil.tar.gz https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/latest/download/calvigil-linux-amd64.tar.gz
-    - tar xzf calvigil.tar.gz && mv calvigil /usr/local/bin/
+    - curl -fsSL https://raw.githubusercontent.com/Calsoft-Pvt-Ltd/calvigil/main/install.sh | sh -s -- --bin-dir /usr/local/bin
   script:
     - calvigil scan . --skip-ai --severity high --format json --output results.json
     - |
@@ -318,8 +326,7 @@ definitions:
           - calvigil
         script:
           - apt-get update -qq && apt-get install -y -qq curl jq ca-certificates
-          - curl -Lo calvigil.tar.gz https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/latest/download/calvigil-linux-amd64.tar.gz
-          - tar xzf calvigil.tar.gz && mv calvigil /usr/local/bin/
+          - curl -fsSL https://raw.githubusercontent.com/Calsoft-Pvt-Ltd/calvigil/main/install.sh | sh -s -- --bin-dir /usr/local/bin
           - export CALVIGIL_SECRET_BACKEND=file
           - calvigil scan . --skip-ai --format json --output results.json
           # Fail on CRITICAL findings
@@ -372,8 +379,8 @@ steps:
   - checkout: self
 
   - script: |
-      curl -Lo calvigil.tar.gz https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/latest/download/calvigil-linux-amd64.tar.gz
-      tar xzf calvigil.tar.gz && sudo mv calvigil /usr/local/bin/
+      curl -fsSL https://raw.githubusercontent.com/Calsoft-Pvt-Ltd/calvigil/main/install.sh | sh -s -- --bin-dir "$HOME/.local/bin"
+      echo "##vso[task.prependpath]$HOME/.local/bin"
       calvigil version
     displayName: 'Install calvigil'
 
@@ -424,8 +431,7 @@ steps:
       - '-c'
       - |
         apt-get update -qq && apt-get install -y -qq curl ca-certificates jq
-        curl -Lo calvigil.tar.gz https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/latest/download/calvigil-linux-amd64.tar.gz
-        tar xzf calvigil.tar.gz && mv calvigil /usr/local/bin/
+        curl -fsSL https://raw.githubusercontent.com/Calsoft-Pvt-Ltd/calvigil/main/install.sh | sh -s -- --bin-dir /usr/local/bin
         export CALVIGIL_SECRET_BACKEND=file
         calvigil scan . --skip-ai --format json --output /workspace/results.json
         # Gate on critical findings
@@ -464,8 +470,7 @@ steps:
       - '-c'
       - |
         apt-get update -qq && apt-get install -y -qq curl ca-certificates
-        curl -Lo calvigil.tar.gz https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/latest/download/calvigil-linux-amd64.tar.gz
-        tar xzf calvigil.tar.gz && mv calvigil /usr/local/bin/
+        curl -fsSL https://raw.githubusercontent.com/Calsoft-Pvt-Ltd/calvigil/main/install.sh | sh -s -- --bin-dir /usr/local/bin
         curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh -s -- -b /usr/local/bin
         calvigil scan-image gcr.io/$PROJECT_ID/myapp:$SHORT_SHA --severity high
 ```
@@ -489,9 +494,7 @@ pipeline {
         stage('Install calvigil') {
             steps {
                 sh '''
-                    curl -Lo calvigil.tar.gz https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/latest/download/calvigil-linux-amd64.tar.gz
-                    tar xzf calvigil.tar.gz
-                    chmod +x calvigil
+                    curl -fsSL https://raw.githubusercontent.com/Calsoft-Pvt-Ltd/calvigil/main/install.sh | sh -s -- --bin-dir .
                 '''
             }
         }
@@ -550,8 +553,8 @@ jobs:
       - run:
           name: Install calvigil
           command: |
-            curl -Lo calvigil.tar.gz https://github.com/Calsoft-Pvt-Ltd/calvigil/releases/latest/download/calvigil-linux-amd64.tar.gz
-            tar xzf calvigil.tar.gz && sudo mv calvigil /usr/local/bin/
+            curl -fsSL https://raw.githubusercontent.com/Calsoft-Pvt-Ltd/calvigil/main/install.sh | sh -s -- --bin-dir "$HOME/.local/bin"
+            echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$BASH_ENV"
       - run:
           name: Run scan
           command: calvigil scan . --skip-ai --format json --output results.json

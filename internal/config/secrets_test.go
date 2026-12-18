@@ -261,3 +261,47 @@ func TestFileStore_CorruptedFile(t *testing.T) {
 		t.Error("expected error on corrupted secrets file")
 	}
 }
+
+func TestSetKeepsEnvironmentOverridesTemporary(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if err := Set("github-token", "saved"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"GITHUB_TOKEN", "OPENAI_API_KEY", "CALVIGIL_API_KEY", "OSSINDEX_TOKEN", "NVD_API_KEY", "CALVIGIL_ENTERPRISE_URL"} {
+		t.Setenv(name, "temporary")
+	}
+	if err := Set("openai-model", "stored-model"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load()
+	if err != nil || cfg.GitHubToken != "temporary" || cfg.EnterpriseKey != "temporary" {
+		t.Fatal("runtime overrides must still apply")
+	}
+	clearConfigEnv(t)
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *cfg != (Config{OpenAIModel: "stored-model", GitHubToken: "saved"}) {
+		t.Error("config set persisted an environment override or changed a stored credential")
+	}
+}
+
+func TestSetPreservesUnreadableConfiguration(t *testing.T) {
+	for _, name := range []string{configFileName, secretsFileName} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("HOME", dir)
+			path := filepath.Join(dir, name)
+			if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := Set("openai-model", "new"); err == nil {
+				t.Error("expected malformed file to block update")
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != "{" {
+				t.Error("malformed file was overwritten")
+			}
+		})
+	}
+}

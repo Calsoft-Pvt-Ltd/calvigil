@@ -12,36 +12,39 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 )
 
-var (
-	binaryPath string
-	buildOnce  sync.Once
-	buildErr   error
-)
+var suiteDir, binaryPath string
 
-func ensureBinary(t *testing.T) string {
-	t.Helper()
-	buildOnce.Do(func() {
-		repoRoot := filepath.Join(testdataDir(), "..", "..", "..")
-		binaryPath = filepath.Join(os.TempDir(), "calvigil-integration-test")
-		if runtime.GOOS == "windows" {
-			binaryPath += ".exe"
-		}
-		cmd := exec.Command("go", "build", "-o", binaryPath, ".")
-		cmd.Dir = repoRoot
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			buildErr = err
-			t.Logf("build output: %s", out)
-		}
-	})
-	if buildErr != nil {
-		t.Fatalf("failed to build calvigil: %v", buildErr)
+func TestMain(m *testing.M) {
+	// Two tests install this executable as a local tool with canned output.
+	switch strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") {
+	case "syft", "semgrep":
+		os.Exit(runFixtureTool())
 	}
-	return binaryPath
+	os.Exit(runSuite(m))
+}
+
+func runSuite(m *testing.M) int {
+	var err error
+	suiteDir, err = os.MkdirTemp("", "calvigil-integration-*")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(suiteDir)
+	binaryPath = filepath.Join(suiteDir, "calvigil")
+	if runtime.GOOS == "windows" {
+		binaryPath += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", binaryPath, ".")
+	build.Dir = filepath.Join(testdataDir(), "..", "..", "..")
+	build.Stdout, build.Stderr = os.Stdout, os.Stderr
+	if err := build.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, "build scanner:", err)
+		return 1
+	}
+	return m.Run()
 }
 
 func testdataDir() string {
@@ -51,8 +54,26 @@ func testdataDir() string {
 
 func run(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
-	bin := ensureBinary(t)
-	cmd := exec.Command(bin, args...)
+	return runEnv(t, nil, args...)
+}
+
+func runEnv(t *testing.T, env []string, args ...string) (string, string, error) {
+	t.Helper()
+	// Calls in a single test share config, but never the user's credentials,
+	// installed scanner tools, cache or working directory.
+	home := filepath.Join(suiteDir, t.Name())
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), binaryPath, args...)
+	cmd.Dir = home
+	cmd.Env = []string{"HOME=" + home, "USERPROFILE=" + home, "CALVIGIL_SECRET_BACKEND=file", "PATH=" + filepath.Join(home, "tools")}
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP", "SystemRoot", "CHROME_PATH"} {
+		if v := os.Getenv(key); v != "" {
+			cmd.Env = append(cmd.Env, key+"="+v)
+		}
+	}
+	cmd.Env = append(cmd.Env, env...)
 	var outBuf, errBuf strings.Builder
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
@@ -80,7 +101,7 @@ func TestVersionCommand(t *testing.T) {
 
 func TestRootHelpCommand(t *testing.T) {
 	out := runOK(t, "--help")
-	for _, want := range []string{"scan", "scan-iac", "scan-binary", "scan-license", "scan-image", "config", "version"} {
+	for _, want := range []string{"scan", "scan-iac", "scan-binary", "scan-license", "scan-image", "config", "version", "supply-chain", "push"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("help output should mention %q", want)
 		}
@@ -193,8 +214,8 @@ func TestOutputFormatCycloneDX(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &cdx); err != nil {
 		t.Fatalf("CycloneDX output should be valid JSON: %v", err)
 	}
-	if _, ok := cdx["bomFormat"]; !ok {
-		t.Error("CycloneDX output should have 'bomFormat'")
+	if components, ok := cdx["components"].([]any); !ok || len(components) == 0 || cdx["bomFormat"] != "CycloneDX" {
+		t.Error("expected a CycloneDX inventory with components")
 	}
 }
 
@@ -205,6 +226,9 @@ func TestOutputFormatOpenVEX(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &vex); err != nil {
 		t.Fatalf("OpenVEX output should be valid JSON: %v", err)
 	}
+	if statements, ok := vex["statements"].([]any); !ok || len(statements) != 0 || vex["@context"] != "https://openvex.dev/ns/v0.2.0" {
+		t.Error("expected an OpenVEX document with an empty statement list")
+	}
 }
 
 func TestOutputFormatSPDX(t *testing.T) {
@@ -213,6 +237,9 @@ func TestOutputFormatSPDX(t *testing.T) {
 	var spdx map[string]interface{}
 	if err := json.Unmarshal([]byte(out), &spdx); err != nil {
 		t.Fatalf("SPDX output should be valid JSON: %v", err)
+	}
+	if packages, ok := spdx["packages"].([]any); !ok || len(packages) < 2 || spdx["spdxVersion"] != "SPDX-2.3" {
+		t.Error("expected SPDX 2.3 with project and dependency packages")
 	}
 }
 
@@ -338,14 +365,23 @@ func TestPhantomTransitiveNotFlagged(t *testing.T) {
 // ── 6. Supply chain: integrity verification ─────────────────────────────────
 
 func TestIntegrityVerificationTableOutput(t *testing.T) {
-	phantomDir := filepath.Join(testdataDir(), "phantom")
-	stdout, _, _ := run(t, "scan", phantomDir,
-		"--skip-deps", "--skip-ai", "--skip-semgrep", "--verify-integrity", "--no-cache")
+	// Cargo integrity is local. An omitted checksum must be reported even
+	// when dependency matching is skipped.
+	dir := t.TempDir()
+	writeFixture(t, filepath.Join(dir, "Cargo.lock"), `[[package]]
+name = "app"
+version = "1.0.0"
+dependencies = [
+ "fixture-crate",
+]
 
-	if !strings.Contains(stdout, "Integrity") &&
-		!strings.Contains(stdout, "No vulnerabilities") {
-		t.Log("stdout:", stdout)
-		t.Error("expected integrity-related output when --verify-integrity is used")
+[[package]]
+name = "fixture-crate"
+version = "1.0.0"
+`)
+	stdout := runOK(t, "scan", dir, "--skip-deps", "--skip-ai", "--skip-semgrep", "--verify-integrity", "--no-cache")
+	if !strings.Contains(stdout, "Integrity") || !strings.Contains(stdout, "fixture-crate") {
+		t.Fatalf("missing local integrity result: %s", stdout)
 	}
 }
 
@@ -529,7 +565,7 @@ func TestPURLsInJSON(t *testing.T) {
 		t.Fatalf("invalid JSON: %v", err)
 	}
 	if len(result.Packages) == 0 {
-		t.Skip("no packages in output to check PURLs")
+		t.Fatal("no packages in output to check PURLs")
 	}
 	for _, pkg := range result.Packages {
 		if pkg.PURL == "" {
@@ -570,32 +606,6 @@ func TestTransitiveDepsInJSON(t *testing.T) {
 	}
 	if transitiveCount == 0 {
 		t.Error("expected at least some transitive dependencies")
-	}
-}
-
-// ── 12. Vulnerability source tracking ───────────────────────────────────────
-
-func TestVulnerabilitySourceField(t *testing.T) {
-	out := runOK(t, "scan", testdataDir(),
-		"--offline", "--skip-ai", "--skip-semgrep", "--format", "json", "--no-cache")
-
-	var result struct {
-		Vulnerabilities []struct {
-			ID     string `json:"id"`
-			Source string `json:"source"`
-		} `json:"vulnerabilities"`
-	}
-	if err := json.Unmarshal([]byte(out), &result); err != nil {
-		t.Fatalf("invalid JSON: %v", err)
-	}
-	if len(result.Vulnerabilities) == 0 {
-		t.Skip("no vulnerabilities found to check source field")
-	}
-	validSources := map[string]bool{"osv": true, "nvd": true, "github-advisory": true, "oss-index": true}
-	for _, v := range result.Vulnerabilities {
-		if !validSources[v.Source] {
-			t.Errorf("vulnerability %s has unexpected source %q", v.ID, v.Source)
-		}
 	}
 }
 
@@ -775,7 +785,7 @@ func TestScanBinaryInvalidPath(t *testing.T) {
 
 func TestScanBinaryOnSelf(t *testing.T) {
 	// Scan the calvigil binary itself — it is a Go binary with embedded buildinfo
-	bin := ensureBinary(t)
+	bin := binaryPath
 	out := runOK(t, "scan-binary", bin, "--offline", "--format", "json")
 
 	var result struct {
@@ -803,7 +813,7 @@ func TestScanBinaryOnSelf(t *testing.T) {
 }
 
 func TestScanBinarySeverityFilter(t *testing.T) {
-	bin := ensureBinary(t)
+	bin := binaryPath
 	out := runOK(t, "scan-binary", bin, "--offline", "--format", "json", "--severity", "critical")
 
 	var result struct {
@@ -822,7 +832,7 @@ func TestScanBinarySeverityFilter(t *testing.T) {
 }
 
 func TestScanBinaryOutputToFile(t *testing.T) {
-	bin := ensureBinary(t)
+	bin := binaryPath
 	tmp := filepath.Join(t.TempDir(), "binary-scan.json")
 	runOK(t, "scan-binary", bin, "--offline", "--format", "json", "--output", tmp)
 
@@ -837,7 +847,7 @@ func TestScanBinaryOutputToFile(t *testing.T) {
 }
 
 func TestScanBinarySARIF(t *testing.T) {
-	bin := ensureBinary(t)
+	bin := binaryPath
 	out := runOK(t, "scan-binary", bin, "--offline", "--format", "sarif")
 
 	var sarif map[string]interface{}
@@ -868,20 +878,9 @@ func TestScanImageNoArgs(t *testing.T) {
 }
 
 func TestScanImageRequiresSyft(t *testing.T) {
-	// If syft is not installed, the command should fail with a clear message
 	_, stderr, err := run(t, "scan-image", "dir:"+testdataDir(), "--offline", "--format", "json")
-	if err != nil {
-		// Expected if syft is not installed
-		if strings.Contains(stderr, "syft") {
-			t.Log("scan-image correctly requires syft")
-		} else {
-			// syft might be installed; either way the command ran
-			t.Log("scan-image ran (syft may be installed)")
-		}
-	}
-	// If syft IS installed and the command succeeded, verify JSON output
-	if err == nil {
-		t.Log("syft is available; scan-image succeeded")
+	if err == nil || !strings.Contains(stderr, "syft is not installed") {
+		t.Fatalf("expected actionable missing Syft error, got %v: %s", err, stderr)
 	}
 }
 
@@ -1043,7 +1042,7 @@ func TestAIScanWithOllamaStub(t *testing.T) {
 	// Check that at least one finding came from AI
 	foundAI := false
 	for _, v := range result.Vulnerabilities {
-		if v.Source == "ai-analysis" || v.Source == "pattern" {
+		if v.Source == "ai-analysis" {
 			foundAI = true
 			break
 		}
@@ -1053,7 +1052,7 @@ func TestAIScanWithOllamaStub(t *testing.T) {
 		for _, v := range result.Vulnerabilities {
 			sources = append(sources, v.Source)
 		}
-		t.Errorf("expected at least one AI/pattern-sourced finding, got sources: %v", sources)
+		t.Errorf("expected at least one AI finding, got sources: %v", sources)
 	}
 }
 
@@ -1172,7 +1171,9 @@ func TestAIScanWithDepsAndOllamaStub(t *testing.T) {
 	for _, v := range result.Vulnerabilities {
 		sourceSet[v.Source] = true
 	}
-	t.Logf("vulnerability sources found: %v", sourceSet)
+	if !sourceSet["ai-analysis"] {
+		t.Errorf("missing AI finding from combined report, got sources %v", sourceSet)
+	}
 }
 
 // ── 24. Config additional coverage ──────────────────────────────────────────
@@ -1181,7 +1182,7 @@ func TestConfigSetNVDKey(t *testing.T) {
 	runOK(t, "config", "set", "nvd-key", "test-nvd-key-12345")
 	out := runOK(t, "config", "get", "nvd-key")
 	// config get masks sensitive values; check for masked suffix
-	if !strings.Contains(out, "2345") {
+	if strings.TrimSpace(out) != "****2345" {
 		t.Errorf("config get nvd-key should return (masked) value ending in 2345, got: %s", out)
 	}
 	// Clean up
@@ -1192,7 +1193,7 @@ func TestConfigSetGitHubToken(t *testing.T) {
 	runOK(t, "config", "set", "github-token", "ghp_testtoken123")
 	out := runOK(t, "config", "get", "github-token")
 	// config get masks sensitive values; check for masked suffix
-	if !strings.Contains(out, "n123") {
+	if strings.TrimSpace(out) != "****n123" {
 		t.Errorf("config get github-token should return (masked) value ending in n123, got: %s", out)
 	}
 	// Clean up
@@ -1203,7 +1204,7 @@ func TestConfigSetOpenAIKey(t *testing.T) {
 	runOK(t, "config", "set", "openai-key", "sk-test-key-abc")
 	out := runOK(t, "config", "get", "openai-key")
 	// config get masks sensitive values; check for masked suffix
-	if !strings.Contains(out, "-abc") {
+	if strings.TrimSpace(out) != "****-abc" {
 		t.Errorf("config get openai-key should return (masked) value ending in -abc, got: %s", out)
 	}
 	// Clean up

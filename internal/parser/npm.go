@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/models"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // NpmLockParser parses package-lock.json files (v2 and v3 format).

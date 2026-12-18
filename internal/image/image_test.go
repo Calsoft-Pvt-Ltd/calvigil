@@ -83,9 +83,7 @@ func TestSyftAvailable(t *testing.T) {
 
 func TestScan_NoSyft(t *testing.T) {
 	// If syft is not on PATH, Scan should fail with extractPackages error
-	if SyftAvailable() {
-		t.Skip("syft is installed, skipping no-syft test")
-	}
+	t.Setenv("PATH", t.TempDir())
 	s := NewScanner("nonexistent:latest", false, nil)
 	_, err := s.Scan(context.Background())
 	if err == nil {
@@ -94,9 +92,7 @@ func TestScan_NoSyft(t *testing.T) {
 }
 
 func TestScan_VerboseNoSyft(t *testing.T) {
-	if SyftAvailable() {
-		t.Skip("syft is installed, skipping no-syft test")
-	}
+	t.Setenv("PATH", t.TempDir())
 	s := NewScanner("nonexistent:latest", true, nil)
 	_, err := s.Scan(context.Background())
 	if err == nil {

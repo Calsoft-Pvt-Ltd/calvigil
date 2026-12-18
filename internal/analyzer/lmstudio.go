@@ -34,13 +34,13 @@ func NewLMStudioAnalyzer(baseURL, model string) *LMStudioAnalyzer {
 	return &LMStudioAnalyzer{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		model:   model,
-		client:  &http.Client{Timeout: lmstudioTimeout},
+		client:  modelHTTPClient(lmstudioTimeout),
 	}
 }
 
 // Available checks if the LM Studio instance is reachable.
 func (l *LMStudioAnalyzer) Available() bool {
-	client := &http.Client{Timeout: 3 * time.Second}
+	client := modelHTTPClient(3 * time.Second)
 	resp, err := client.Get(l.baseURL + "/v1/models")
 	if err != nil {
 		return false

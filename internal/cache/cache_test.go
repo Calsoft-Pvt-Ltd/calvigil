@@ -229,3 +229,18 @@ func TestPut_EmptyVulns(t *testing.T) {
 		t.Errorf("expected 0 vulns, got %d", len(got))
 	}
 }
+
+func TestKeySeparatesPackageFieldsAndManifests(t *testing.T) {
+	first := models.Package{Name: "sample", Version: "12.0.0", Ecosystem: "npm", FilePath: "/first/package-lock.json"}
+	want := key("osv", []models.Package{first})
+	second := first
+	second.Name, second.Version = "sample1", "2.0.0"
+	if want == key("osv", []models.Package{second}) {
+		t.Error("package name and version boundaries must be preserved")
+	}
+	second = first
+	second.FilePath = "/second/package-lock.json"
+	if want == key("osv", []models.Package{second}) {
+		t.Error("cached findings must not carry paths from a different project")
+	}
+}

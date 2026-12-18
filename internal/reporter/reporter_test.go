@@ -246,19 +246,31 @@ func TestCycloneDXReporter_ValidJSON(t *testing.T) {
 func TestCycloneDXReporter_Components(t *testing.T) {
 	var buf bytes.Buffer
 	r := &CycloneDXReporter{}
-	r.Report(testResult(), &buf)
-
-	var cdx struct {
-		Components      []map[string]interface{} `json:"components"`
-		Vulnerabilities []map[string]interface{} `json:"vulnerabilities"`
+	result := testResult()
+	// Include an unaffected package, a duplicate, and a finding whose
+	// package is missing from the inventory.
+	result.Packages = append(result.Packages[:2], result.Packages[0])
+	if err := r.Report(result, &buf); err != nil {
+		t.Fatal(err)
 	}
-	json.Unmarshal(buf.Bytes(), &cdx)
-
-	if len(cdx.Components) == 0 {
-		t.Error("CycloneDX should have components")
+	var cdx cdxBOM
+	if err := json.Unmarshal(buf.Bytes(), &cdx); err != nil {
+		t.Fatal(err)
+	}
+	refs := map[string]bool{}
+	for _, component := range cdx.Components {
+		refs[component.BOMRef] = true
+	}
+	if len(cdx.Components) != 3 || len(refs) != 3 || !refs[result.Packages[1].PURL] {
+		t.Errorf("unexpected component inventory: %+v", cdx.Components)
 	}
 	if len(cdx.Vulnerabilities) != 2 {
-		t.Errorf("vulnerabilities = %d, want 2", len(cdx.Vulnerabilities))
+		t.Fatalf("vulnerabilities = %d, want 2", len(cdx.Vulnerabilities))
+	}
+	for i, v := range cdx.Vulnerabilities {
+		if len(v.Affects) != 1 || !refs[v.Affects[0].Ref] || v.Affects[0].Ref != result.Vulnerabilities[i].Package.ToPURL() {
+			t.Errorf("finding %s does not reference its component", v.ID)
+		}
 	}
 }
 
@@ -490,13 +502,8 @@ func TestPDFReporter_ChromeAvailable(t *testing.T) {
 }
 
 func TestPDFReporter_NoChromeError(t *testing.T) {
-	// If Chrome is not available, Report should fail with a helpful message
-	if ChromeAvailable() {
-		t.Skip("Chrome is available, skip no-chrome test")
-	}
 	var buf bytes.Buffer
-	r := &PDFReporter{}
-	err := r.Report(testResult(), &buf)
+	err := renderPDF(testResult(), &buf, "")
 	if err == nil {
 		t.Error("expected error when Chrome is not available")
 	}
@@ -584,7 +591,7 @@ func TestPDFReporter_GeneratesPDFWithChrome(t *testing.T) {
 		t.Skip("set CALVIGIL_TEST_PDF_CHROME=1 to run Chrome PDF rendering integration test")
 	}
 	if !ChromeAvailable() {
-		t.Skip("Chrome/Chromium is not available")
+		t.Fatal("CALVIGIL_TEST_PDF_CHROME=1 requires Chrome/Chromium")
 	}
 	var buf bytes.Buffer
 	if err := (&PDFReporter{}).Report(richPDFResult(), &buf); err != nil {

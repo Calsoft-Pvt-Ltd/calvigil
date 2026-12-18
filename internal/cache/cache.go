@@ -4,10 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/fsutil"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/models"
 )
 
@@ -50,11 +52,12 @@ func New(dir string, ttl time.Duration) *Cache {
 // key generates a cache key from a source name and package list.
 func key(source string, packages []models.Package) string {
 	h := sha256.New()
-	h.Write([]byte(source))
+	// Encode field boundaries explicitly. Findings include the manifest path,
+	// so identical inventories in different projects must stay separate.
+	enc := json.NewEncoder(h)
+	_ = enc.Encode(source)
 	for _, pkg := range packages {
-		h.Write([]byte(pkg.Name))
-		h.Write([]byte(pkg.Version))
-		h.Write([]byte(pkg.Ecosystem))
+		_ = enc.Encode([4]string{pkg.Name, pkg.Version, string(pkg.Ecosystem), pkg.FilePath})
 	}
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
@@ -112,7 +115,10 @@ func (c *Cache) Put(source string, packages []models.Package, vulns []models.Vul
 	}
 
 	path := filepath.Join(c.dir, k+".json")
-	return os.WriteFile(path, data, 0o600)
+	return fsutil.WritePrivateFile(path, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
 }
 
 // Clear removes all cache entries.

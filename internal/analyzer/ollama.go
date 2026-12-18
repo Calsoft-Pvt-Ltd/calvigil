@@ -36,7 +36,7 @@ func NewOllamaAnalyzer(baseURL, model string) *OllamaAnalyzer {
 	return &OllamaAnalyzer{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		model:   model,
-		client:  &http.Client{Timeout: ollamaTimeout},
+		client:  modelHTTPClient(ollamaTimeout),
 	}
 }
 
@@ -66,7 +66,7 @@ type ollamaChatChoice struct {
 
 // Available checks if the Ollama instance is reachable.
 func (o *OllamaAnalyzer) Available() bool {
-	client := &http.Client{Timeout: 3 * time.Second}
+	client := modelHTTPClient(3 * time.Second)
 	resp, err := client.Get(o.baseURL + "/api/tags")
 	if err != nil {
 		return false

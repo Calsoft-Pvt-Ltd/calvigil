@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
 
+	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/fsutil"
 	"github.com/zalando/go-keyring"
 )
 
@@ -18,7 +20,7 @@ const keyringService = "calvigil"
 
 // secretStore abstracts where secrets are persisted. The default
 // implementation prefers the OS credential manager and transparently falls
-// back to an encrypted-at-rest-on-disk file in headless environments
+// back to a private (0600) plaintext file in headless environments
 // (CI, containers, some Linux servers without a Secret Service daemon).
 type secretStore interface {
 	Get(key string) (string, error)
@@ -116,16 +118,20 @@ func newFileStore() *fileStore {
 // resolvePath returns the secrets file path for the current HOME. We
 // re-resolve on every op so that tests (and users) can change HOME without
 // restarting the process.
-func (f *fileStore) resolvePath() string {
+func (f *fileStore) resolvePath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return secretsFileName
+		return "", err
 	}
-	return filepath.Join(home, secretsFileName)
+	return filepath.Join(home, secretsFileName), nil
 }
 
 func (f *fileStore) load() (map[string]string, error) {
-	data, err := os.ReadFile(f.resolvePath())
+	path, err := f.resolvePath()
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return map[string]string{}, nil
@@ -139,35 +145,25 @@ func (f *fileStore) load() (map[string]string, error) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, fmt.Errorf("cannot parse secrets file: %w", err)
 	}
+	if m == nil {
+		return nil, errors.New("invalid null secrets file")
+	}
 	return m, nil
 }
 
 func (f *fileStore) save(m map[string]string) error {
-	path := f.resolvePath()
+	path, err := f.resolvePath()
+	if err != nil {
+		return err
+	}
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}
-	// Write via tmp file + rename for atomic replacement.
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".calvigil-secrets-*.tmp")
-	if err != nil {
+	return fsutil.WritePrivateFile(path, func(w io.Writer) error {
+		_, err := w.Write(data)
 		return err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, path)
+	})
 }
 
 func (f *fileStore) Get(key string) (string, error) {

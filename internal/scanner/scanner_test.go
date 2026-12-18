@@ -9,13 +9,19 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/cache"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/config"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/detector"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/license"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/matcher"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/models"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/reporter"
+	"github.com/Calsoft-Pvt-Ltd/calvigil/tests/testenv"
 )
+
+func TestMain(m *testing.M) {
+	os.Exit(testenv.Run(m))
+}
 
 func init() {
 	license.SetResolverForTesting(func(_ context.Context, pkg models.Package) string {
@@ -864,6 +870,18 @@ go 1.21
 	}
 }
 
+// Seed a synthetic advisory so scanner pipeline tests exercise matching
+// results without depending on public database latency or mutable records.
+func seedGoAdvisory(t *testing.T, s *Scanner, dir string) {
+	t.Helper()
+	s.cache = cache.New(t.TempDir(), cache.DefaultTTL)
+	pkg := models.Package{Name: "golang.org/x/text", Version: "v0.14.0", Ecosystem: models.EcosystemGo, FilePath: filepath.Join(dir, "go.mod")}
+	findings := []models.Vulnerability{{ID: "TEST-001", Source: models.SourceOSV, Severity: models.SeverityHigh, Package: pkg}}
+	if err := s.cache.Put(dependencyCacheSource, []models.Package{pkg}, findings); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRun_WithDeps(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -883,13 +901,13 @@ require golang.org/x/text v0.14.0
 		OutputFile:  outFile,
 		SkipAI:      true,
 		SkipSemgrep: true,
-		NoCache:     true,
 	})
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
 
-	err = s.Run(context.Background())
+	seedGoAdvisory(t, s, dir)
+	err = s.Run(t.Context())
 	if err != nil {
 		t.Fatalf("Run() error: %v", err)
 	}
@@ -956,14 +974,22 @@ func TestRun_WithSeverityFilter(t *testing.T) {
 		OutputFile:     outFile,
 		SkipAI:         true,
 		SkipSemgrep:    true,
-		NoCache:        true,
 		SeverityFilter: models.SeverityCritical,
 	})
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
-	if err := s.Run(context.Background()); err != nil {
+	seedGoAdvisory(t, s, dir)
+	if err := s.Run(t.Context()); err != nil {
 		t.Fatalf("Run() error: %v", err)
+	}
+	data, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result models.ScanResult
+	if err := json.Unmarshal(data, &result); err != nil || len(result.Vulnerabilities) != 0 {
+		t.Fatalf("unexpected severity filtered findings: %v (error %v)", result.Vulnerabilities, err)
 	}
 }
 
@@ -981,13 +1007,13 @@ func TestRun_WithLicenseChecking(t *testing.T) {
 		OutputFile:    outFile,
 		SkipAI:        true,
 		SkipSemgrep:   true,
-		NoCache:       true,
 		CheckLicenses: true,
 	})
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
-	if err := s.Run(context.Background()); err != nil {
+	seedGoAdvisory(t, s, dir)
+	if err := s.Run(t.Context()); err != nil {
 		t.Fatalf("Run() error: %v", err)
 	}
 }
@@ -1006,13 +1032,13 @@ func TestRun_WithIntegrity(t *testing.T) {
 		OutputFile:      outFile,
 		SkipAI:          true,
 		SkipSemgrep:     true,
-		NoCache:         true,
 		VerifyIntegrity: true,
 	})
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
-	if err := s.Run(context.Background()); err != nil {
+	seedGoAdvisory(t, s, dir)
+	if err := s.Run(t.Context()); err != nil {
 		t.Fatalf("Run() error: %v", err)
 	}
 }
@@ -1077,10 +1103,11 @@ func TestScanDependencies_WithVerbose(t *testing.T) {
 	os.WriteFile(goModPath, []byte(gomod), 0644)
 
 	s := &Scanner{
-		opts: models.ScanOptions{Path: dir, Verbose: true, NoCache: true},
+		opts: models.ScanOptions{Path: dir, Verbose: true},
 		cfg:  &config.Config{},
 	}
 
+	seedGoAdvisory(t, s, dir)
 	files := []detector.DetectedFile{
 		{Path: goModPath, Filename: "go.mod", Ecosystem: models.EcosystemGo},
 	}
@@ -1099,10 +1126,11 @@ func TestScanDependencies_WithNVDKey(t *testing.T) {
 	os.WriteFile(goModPath, []byte(gomod), 0644)
 
 	s := &Scanner{
-		opts: models.ScanOptions{Path: dir, NoCache: true},
+		opts: models.ScanOptions{Path: dir},
 		cfg:  &config.Config{NVDKey: "test-nvd-key"},
 	}
 
+	seedGoAdvisory(t, s, dir)
 	files := []detector.DetectedFile{
 		{Path: goModPath, Filename: "go.mod", Ecosystem: models.EcosystemGo},
 	}
@@ -1120,10 +1148,11 @@ func TestScanDependencies_WithGitHubToken(t *testing.T) {
 	os.WriteFile(goModPath, []byte(gomod), 0644)
 
 	s := &Scanner{
-		opts: models.ScanOptions{Path: dir, NoCache: true},
+		opts: models.ScanOptions{Path: dir},
 		cfg:  &config.Config{GitHubToken: "ghp_test"},
 	}
 
+	seedGoAdvisory(t, s, dir)
 	files := []detector.DetectedFile{
 		{Path: goModPath, Filename: "go.mod", Ecosystem: models.EcosystemGo},
 	}
@@ -1176,14 +1205,14 @@ func TestRun_VerboseWithLicensesAndPatterns(t *testing.T) {
 		SkipAI:        false,
 		AIProvider:    "openai",
 		SkipSemgrep:   true,
-		NoCache:       true,
 		Verbose:       true,
 		CheckLicenses: true,
 	})
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
-	if err := s.Run(context.Background()); err != nil {
+	seedGoAdvisory(t, s, dir)
+	if err := s.Run(t.Context()); err != nil {
 		t.Fatalf("Run() error: %v", err)
 	}
 }
@@ -1221,9 +1250,13 @@ func TestScanSourceCode_OpenAIProvider(t *testing.T) {
 		cfg: &config.Config{OpenAIKey: "sk-invalid", OpenAIModel: "gpt-4"},
 	}
 
-	vulns, errs := s.scanSourceCode(context.Background())
-	_ = vulns
-	_ = errs
+	// Canceled requests must still allow the scanner to fall back locally.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if s.resolveAIProvider() != "openai" {
+		t.Fatal("expected OpenAI provider")
+	}
+	s.scanSourceCode(ctx)
 }
 
 func TestScanDependencies_WithCache(t *testing.T) {
@@ -1243,18 +1276,16 @@ func TestScanDependencies_WithCache(t *testing.T) {
 		t.Fatalf("New() error: %v", err)
 	}
 
+	seedGoAdvisory(t, s, dir)
 	files := []detector.DetectedFile{
 		{Path: goModPath, Filename: "go.mod", Ecosystem: models.EcosystemGo},
 	}
 
-	_, pkgs, _ := s.scanDependencies(context.Background(), files)
-	if len(pkgs) == 0 {
-		t.Skip("no packages found")
-	}
-
-	_, pkgs2, _ := s.scanDependencies(context.Background(), files)
-	if len(pkgs2) == 0 {
-		t.Error("expected packages from cache")
+	for i := 0; i < 2; i++ {
+		vulns, pkgs, errs := s.scanDependencies(t.Context(), files)
+		if len(errs) != 0 || len(pkgs) != 1 || len(vulns) != 1 || vulns[0].ID != "TEST-001" || vulns[0].Source != models.SourceOSV {
+			t.Fatalf("expected cached OSV advisory, got %v for %d packages, errors %v", vulns, len(pkgs), errs)
+		}
 	}
 }
 
@@ -1272,14 +1303,48 @@ func TestRun_WithSeverityFilterAndDeps(t *testing.T) {
 		OutputFile:     outFile,
 		SkipAI:         true,
 		SkipSemgrep:    true,
-		NoCache:        true,
 		SeverityFilter: models.SeverityHigh,
 		Verbose:        true,
 	})
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
-	if err := s.Run(context.Background()); err != nil {
+	seedGoAdvisory(t, s, dir)
+	if err := s.Run(t.Context()); err != nil {
 		t.Fatalf("Run() error: %v", err)
+	}
+	data, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result models.ScanResult
+	if err := json.Unmarshal(data, &result); err != nil || len(result.Vulnerabilities) != 1 {
+		t.Fatalf("unexpected severity filtered findings: %v (error %v)", result.Vulnerabilities, err)
+	}
+}
+
+func TestOfflineProviderSelection(t *testing.T) {
+	for _, tc := range []struct{ provider, url, want string }{
+		{"auto", "https://models.example.com", ""},
+		{"openai", "", ""},
+		{"ollama", "https://models.example.com", ""},
+		{"lmstudio", "https://models.example.com", ""},
+		{"ollama", "http://127.0.0.1:11434", "ollama"},
+		{"lmstudio", "http://[::1]:1234", "lmstudio"},
+		{"ollama", "", "ollama"},
+		{"lmstudio", "http://localhost:1234", "lmstudio"},
+	} {
+		t.Run(tc.provider+"_"+tc.url, func(t *testing.T) {
+			s := &Scanner{
+				opts: models.ScanOptions{Offline: true, AIProvider: tc.provider},
+				cfg:  &config.Config{OpenAIKey: "test-only", OllamaURL: tc.url, OllamaModel: "local", LMStudioURL: tc.url, LMStudioModel: "local"},
+			}
+			if got := s.resolveAIProvider(); got != tc.want {
+				t.Errorf("provider = %q, want %q", got, tc.want)
+			}
+			if tc.want == "" && s.getAIEnricher() != nil {
+				t.Error("offline analysis should not send findings to a remote enricher")
+			}
+		})
 	}
 }

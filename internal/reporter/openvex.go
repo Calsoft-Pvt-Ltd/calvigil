@@ -61,13 +61,14 @@ type vexSubcomponent struct {
 
 func (r *OpenVEXReporter) Report(result *models.ScanResult, w io.Writer) error {
 	doc := vexDocument{
-		Context:   "https://openvex.dev/ns/v0.2.0",
-		ID:        fmt.Sprintf("https://calvigil/vex/%s", generateVEXID(result)),
-		Author:    "calvigil",
-		Role:      "tool",
-		Timestamp: result.ScannedAt.UTC().Format(time.RFC3339),
-		Version:   1,
-		Tooling:   "calvigil/0.1.0",
+		Statements: []vexStatement{},
+		Context:    "https://openvex.dev/ns/v0.2.0",
+		ID:         fmt.Sprintf("https://calvigil/vex/%s", generateVEXID(result)),
+		Author:     "calvigil",
+		Role:       "tool",
+		Timestamp:  result.ScannedAt.UTC().Format(time.RFC3339),
+		Version:    1,
+		Tooling:    "calvigil/0.1.0",
 	}
 
 	// The "product" is the scanned project itself
