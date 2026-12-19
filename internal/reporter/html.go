@@ -26,6 +26,12 @@ func init() {
 }
 
 type htmlData struct {
+	PolicySummary       string
+	PolicyEvidence      []string
+	PolicyReview        bool
+	PolicyFailed        bool
+	ImageSummary        string
+	ImageReview         bool
 	ProjectPath         string
 	ProjectName         string
 	GeneratedAt         string
@@ -125,9 +131,11 @@ type htmlEnrichment struct {
 func (r *HTMLReporter) Report(result *models.ScanResult, w io.Writer) error {
 	vulns := make([]models.Vulnerability, len(result.Vulnerabilities))
 	copy(vulns, result.Vulnerabilities)
-	sort.Slice(vulns, func(i, j int) bool {
-		return vulns[i].Severity.Rank() > vulns[j].Severity.Rank()
-	})
+	if result.Prioritization == nil {
+		sort.Slice(vulns, func(i, j int) bool {
+			return vulns[i].Severity.Rank() > vulns[j].Severity.Rank()
+		})
+	}
 
 	data := htmlData{
 		ProjectPath:     result.ProjectPath,
@@ -135,6 +143,12 @@ func (r *HTMLReporter) Report(result *models.ScanResult, w io.Writer) error {
 		GeneratedAt:     result.ScannedAt.Format(time.RFC1123),
 		Duration:        result.Duration.Round(time.Millisecond).String(),
 		TotalPackages:   result.TotalPackages,
+		ImageSummary:    imageSummary(result.ImageOS),
+		PolicySummary:   policySummary(result),
+		PolicyEvidence:  policyEvidence(result, 0),
+		PolicyReview:    policyReview(result),
+		PolicyFailed:    result.PolicyError() != nil,
+		ImageReview:     imageNeedsReview(result.ImageOS),
 		TotalVulns:      len(vulns),
 		LogoDataURL:     template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(logoPNG)),
 		LicenseOnly:     result.LicenseOnly,
@@ -460,6 +474,9 @@ func buildHTMLReleaseGate(data htmlData) htmlReleaseGate {
 		},
 		Recommendations: []string{"Continue normal release validation and keep dependency monitoring enabled."},
 	}
+	if data.PolicyFailed {
+		return htmlReleaseGate{Class: "block", Title: "Release blocked by policy", Badge: "BLOCKED", Decision: "block_release", SidebarStatus: "BLOCK RELEASE", Message: "Resolve the selected policy checks before promotion."}
+	}
 	if data.CriticalCount > 0 || data.KnownExploitedCount > 0 {
 		gate.Class = "block"
 		gate.Title = "Release blocked"
@@ -492,6 +509,18 @@ func buildHTMLReleaseGate(data htmlData) htmlReleaseGate {
 			"Review reachable high findings and supply-chain guard evidence.",
 			"Document acceptance decisions before promotion.",
 		}
+	}
+	if data.PolicyReview && gate.Class == "pass" {
+		return htmlReleaseGate{Class: "review", Title: "Review policy evidence", Badge: "REVIEW", Decision: "review_before_release", SidebarStatus: "REVIEW REQUIRED", Message: "Review the release policy and recommended actions."}
+	}
+	if data.ImageReview {
+		gate.Class = "review"
+		gate.Title = "OS coverage requires review"
+		gate.Badge = "REVIEW"
+		gate.Decision = "review_before_release"
+		gate.SidebarStatus = "REVIEW REQUIRED"
+		gate.Message = "Check distribution support and advisory coverage before release."
+		gate.Recommendations = []string{"Review the image inventory, scanner warnings and any high severity findings."}
 	}
 	return gate
 }
@@ -610,6 +639,8 @@ a{color:inherit;text-decoration:none}.mono{font-family:var(--mono);font-variant-
               <div class="gate-kicker">Release gate</div>
               <h1>{{.ReleaseGate.Title}} <span class="pill {{.ReleaseGate.Class}}">{{.ReleaseGate.Decision}}</span></h1>
               <p>{{.ReleaseGate.Message}}</p>
+              {{if .ImageSummary}}<p>{{.ImageSummary}}</p>{{end}}
+              {{if .PolicySummary}}<p>{{.PolicySummary}}</p>{{end}}
               {{if .ReleaseGate.Recommendations}}
               <ul class="rec-list">
                 {{range .ReleaseGate.Recommendations}}<li>{{.}}</li>{{end}}
@@ -835,6 +866,9 @@ a{color:inherit;text-decoration:none}.mono{font-family:var(--mono);font-variant-
       </section>
       {{end}}
 
+      {{if .PolicyEvidence}}
+      <section class="panel"><div class="guidance"><b>Policy evidence and recommended actions</b><ul>{{range .PolicyEvidence}}<li>{{.}}</li>{{end}}</ul></div></section>
+      {{end}}
       {{if .Errors}}
       <section id="warnings" class="sec">
         <div class="sec-head">

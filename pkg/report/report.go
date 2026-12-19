@@ -16,6 +16,13 @@ import "github.com/Calsoft-Pvt-Ltd/calvigil/internal/models"
 type (
 	// ScanResult is the root object of a calvigil JSON report.
 	ScanResult = models.ScanResult
+	// ImageOS records distribution lifecycle and advisory coverage for image scans.
+	ImageOS        = models.ImageOS
+	Cooldown       = models.Cooldown
+	PackageAge     = models.PackageAge
+	AgeException   = models.AgeException
+	Prioritization = models.Prioritization
+	RiskEvidence   = models.RiskEvidence
 	// Vulnerability is a single security finding.
 	Vulnerability = models.Vulnerability
 	// Package is a discovered software dependency.

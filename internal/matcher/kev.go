@@ -2,11 +2,12 @@ package matcher
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
+	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/feeds"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/models"
 )
 
@@ -26,12 +27,13 @@ type KEVEnricher struct {
 // NewKEVEnricher creates a new CISA KEV enrichment source.
 func NewKEVEnricher() *KEVEnricher {
 	return &KEVEnricher{
-		client:  sharedHTTPClient,
+		client:  feeds.Client(),
 		baseURL: kevDefaultURL,
 	}
 }
 
 type kevCatalog struct {
+	Released        time.Time  `json:"dateReleased"`
 	Vulnerabilities []kevEntry `json:"vulnerabilities"`
 }
 
@@ -47,27 +49,18 @@ func (k *KEVEnricher) Enrich(ctx context.Context, vulns []models.Vulnerability) 
 		return nil
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, k.baseURL, nil)
-	if err != nil {
-		return fmt.Errorf("create kev request: %w", err)
-	}
-	req.Header.Set("Accept", "application/json")
+	_, err := k.enrich(ctx, vulns)
+	return err
+}
 
-	resp, err := k.client.Do(req)
-	if err != nil {
-		return fmt.Errorf("kev catalog request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("kev catalog returned status %d", resp.StatusCode)
-	}
-
+func (k *KEVEnricher) enrich(ctx context.Context, vulns []models.Vulnerability) (time.Time, error) {
 	var catalog kevCatalog
-	if err := json.NewDecoder(resp.Body).Decode(&catalog); err != nil {
-		return fmt.Errorf("decode kev catalog: %w", err)
+	if err := feeds.Get(ctx, k.client, k.baseURL, 16<<20, &catalog); err != nil {
+		return time.Time{}, fmt.Errorf("kev catalog: %w", err)
 	}
-
+	if len(catalog.Vulnerabilities) == 0 {
+		return time.Time{}, fmt.Errorf("empty kev catalog")
+	}
 	exploited := make(map[string]bool, len(catalog.Vulnerabilities))
 	for _, e := range catalog.Vulnerabilities {
 		if e.CVEID != "" {
@@ -88,5 +81,5 @@ func (k *KEVEnricher) Enrich(ctx context.Context, vulns []models.Vulnerability) 
 		}
 	}
 
-	return nil
+	return catalog.Released, nil
 }

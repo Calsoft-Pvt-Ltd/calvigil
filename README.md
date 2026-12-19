@@ -96,7 +96,11 @@ An open-source, AI-powered vulnerability scanner CLI for **Go**, **Java**, **Pyt
   - Scan Docker/OCI images for known vulnerabilities
   - Powered by [syft](https://github.com/anchore/syft) for SBOM extraction
   - Supports Docker images, archives, and directories
-  - Full vulnerability matching against OSV, plus configured OSS Index, NVD, and GitHub Advisory sources
+  - Checks Debian, Ubuntu and Alpine vendor revisions, backports, support dates and coverage gaps with `--os-scan`
+
+- **Release checks**
+  - Hold recent npm and Python releases before installation with `--minimum-package-age`
+  - Rank findings across source, binary and image scans with `--prioritize`
 
 - **SAST Engine — Semgrep CE Integration** with custom rule packs:
   - 101 bundled security rules covering OWASP Top 10, language-specific risks, AI-generated code quality patterns, and community-aligned framework/security checks
@@ -536,6 +540,12 @@ Available Commands:
   help        Help about any command
 
 Scan Flags:
+      --minimum-package-age     Minimum npm/PyPI release age, e.g. 72h
+      --package-age-policy      warn (default), require-approval or block
+      --package-age-exceptions  Trusted exception JSON file
+      --prioritize              Rank findings with KEV, EPSS and deployment context
+      --environment             production, staging, development or unknown (default)
+      --fail-on-priority        Fail at or above the selected priority
   -f, --format string           Output format: table, json, sarif, cyclonedx, openvex, spdx, html, pdf (default "table")
   -o, --output string           Write output to file (default: stdout)
   -s, --severity string         Minimum severity: critical, high, medium, low
@@ -557,6 +567,9 @@ Scan Flags:
   -v, --verbose                 Enable verbose output
 
 Scan-Binary Flags:
+      --prioritize              Rank findings with KEV, EPSS and deployment context
+      --environment             production, staging, development or unknown (default)
+      --fail-on-priority        Fail at or above the selected priority
   -f, --format string           Output format: table, json, sarif, cyclonedx, openvex, html, pdf (default "table")
   -o, --output string           Write output to file (default: stdout)
   -s, --severity string         Minimum severity: critical, high, medium, low
@@ -570,6 +583,12 @@ Scan-IaC Flags:
   -v, --verbose                 Enable verbose output
 
 Scan-Image Flags:
+      --os-scan                 Check release-specific OS advisories and lifecycle
+      --recommend-fixes         Enable OS checks and base image guidance
+      --offline                 Skip vulnerability database calls
+      --prioritize              Rank findings with KEV, EPSS and deployment context
+      --environment             production, staging, development or unknown (default)
+      --fail-on-priority        Fail at or above the selected priority
   -f, --format string           Output format: table, json, sarif, cyclonedx, openvex, html, pdf (default "table")
   -o, --output string           Write output to file (default: stdout)
   -s, --severity string         Minimum severity: critical, high, medium, low
@@ -883,6 +902,18 @@ calvigil scan-binary ./bin/myapp -v
 
 All extracted packages are matched against OSV, NVD, and GitHub Advisory databases.
 
+## Release checks
+
+Use the cooldown before installing dependencies in CI. Start with the default warning mode, then choose `--package-age-policy require-approval` or `block` to enforce it.
+
+```bash
+calvigil scan . --skip-deps --skip-ai --skip-semgrep --minimum-package-age 72h
+calvigil scan . --prioritize --environment production --fail-on-priority high
+calvigil scan-binary ./bin/server --prioritize --environment staging
+```
+
+The cooldown checks exact npm and Python releases against public registry timestamps. Missing dates need review. Priority combines KEV, EPSS, CVSS and scan context while preserving severity. The optional CI threshold runs before severity filtering. Failed gates still write their reports. See [release checks](docs/commands/release-checks.md) for policy examples, data freshness and expiring exceptions.
+
 ## Container Image Scanning
 
 Scan Docker/OCI container images for vulnerabilities using [syft](https://github.com/anchore/syft):
@@ -890,10 +921,11 @@ Scan Docker/OCI container images for vulnerabilities using [syft](https://github
 ```bash
 # Install syft
 brew install syft  # macOS
-# or: curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh
+# For Linux, verify the checksum of a pinned Syft release.
 
 # Scan a Docker image
 calvigil scan-image nginx:latest
+calvigil scan-image myapp:1.0 --os-scan --recommend-fixes --prioritize --environment production
 
 # Scan with a specific output format
 calvigil scan-image python:3.12-slim --format json
@@ -907,11 +939,9 @@ calvigil scan-image dir:/path/to/rootfs
 calvigil scan-image alpine:3.18 --severity high
 ```
 
-The image scanner:
-1. Uses **syft** to extract an SBOM from the container image
-2. Maps packages to supported ecosystems (npm, PyPI, Go, Maven, Ruby, Rust, Debian, Alpine, RPM)
-3. Matches all packages against **OSV**, **NVD**, and **GitHub Advisory** databases
-4. Reports findings in any supported format (table, JSON, SARIF, CycloneDX, OpenVEX)
+With `--os-scan`, Debian, Ubuntu and Alpine packages are checked against release-specific OSV advisories using source revisions and distribution version ordering. The report keeps the installed binary version and separates OS packages from application dependencies. `--recommend-fixes` enables these checks and adds base upgrade advice when evidence supports it.
+
+Use `--offline` with a local archive for inventory and lifecycle checks. In JSON, inspect `image_os.coverage`, `image_os.lifecycle` and the package counts. An empty finding list can reflect missing coverage. See the [scan-image reference](docs/commands/scan-image.md) for support dates and limits.
 
 ## License
 

@@ -7,6 +7,9 @@
   "required": ["project_path", "ecosystems", "total_packages", "vulnerabilities", "scanned_at", "duration"],
   "properties": {
     "project_path": { "type": "string" },
+    "image_os": { "$ref": "#/$defs/image_os" },
+    "cooldown": { "$ref": "#/$defs/cooldown" },
+    "prioritization": { "$ref": "#/$defs/prioritization" },
     "ecosystems": {
       "type": "array",
       "items": { "$ref": "#/$defs/ecosystem" }
@@ -43,6 +46,87 @@
     "license_only": { "type": "boolean" }
   },
   "$defs": {
+    "priority": { "enum": ["critical", "high", "medium", "low"] },
+    "prioritization": {
+      "type": "object",
+      "required": ["environment", "pass", "evaluated"],
+      "properties": {
+        "environment": { "enum": ["unknown", "development", "staging", "production"] },
+        "pass": { "type": "boolean" },
+        "highest": { "$ref": "#/$defs/priority" },
+        "fail_on": { "$ref": "#/$defs/priority" },
+        "evaluated": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "risk": {
+      "type": "object",
+      "properties": {
+        "score": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "factors": { "type": "array", "items": { "type": "string" } },
+        "action": { "type": "string" },
+        "kev_status": { "type": "string" },
+        "kev_date": { "type": "string", "format": "date" },
+        "epss_status": { "type": "string" },
+        "epss_date": { "type": "string", "format": "date" },
+        "epss_cve": { "type": "string" }
+      }
+    },
+    "cooldown": {
+      "type": "object",
+      "required": ["minimum", "policy", "decision", "pass", "checks"],
+      "properties": {
+        "minimum": { "type": "string" },
+        "policy": { "enum": ["warn", "require-approval", "block"] },
+        "decision": { "enum": ["allow", "warn", "require_approval", "block_release"] },
+        "pass": { "type": "boolean" },
+        "too_new": { "type": "integer", "minimum": 0 },
+        "unknown": { "type": "integer", "minimum": 0 },
+        "excepted": { "type": "integer", "minimum": 0 },
+        "coverage_gap": { "type": "string" },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "package": { "$ref": "#/$defs/package" },
+              "status": { "enum": ["eligible", "too_new", "unknown"] },
+              "reason": { "type": "string" },
+              "published_at": { "type": "string", "format": "date-time" },
+              "eligible_at": { "type": "string", "format": "date-time" },
+              "exception": {
+                "type": "object",
+                "required": ["ecosystem", "name", "version", "owner", "justification", "expires_at"],
+                "properties": {
+                  "ecosystem": { "enum": ["npm", "PyPI"] },
+                  "name": { "type": "string" },
+                  "version": { "type": "string" },
+                  "owner": { "type": "string" },
+                  "justification": { "type": "string" },
+                  "expires_at": { "type": "string", "format": "date-time" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "image_os": {
+      "type": "object",
+      "required": ["distribution", "release", "lifecycle", "coverage", "os_packages", "application_packages", "checked_packages"],
+      "properties": {
+        "distribution": { "type": "string" },
+        "release": { "type": "string" },
+        "architecture": { "type": "string" },
+        "ecosystem": { "type": "string" },
+        "lifecycle": { "enum": ["supported", "end_of_life", "unknown"] },
+        "support_end": { "type": "string", "format": "date" },
+        "coverage": { "enum": ["checked", "inventory_only", "unsupported", "partial", "no_packages"] },
+        "os_packages": { "type": "integer", "minimum": 0 },
+        "application_packages": { "type": "integer", "minimum": 0 },
+        "checked_packages": { "type": "integer", "minimum": 0 },
+        "recommendation": { "type": "string" }
+      }
+    },
     "ecosystem": {
       "type": "string",
       "examples": ["Go", "npm", "PyPI", "Maven", "Crates", "RubyGems", "PHP", "Conan"]
@@ -73,6 +157,10 @@
         "version": { "type": "string" },
         "ecosystem": { "$ref": "#/$defs/ecosystem" },
         "file_path": { "type": "string" },
+        "kind": { "enum": ["os", "application"] },
+        "architecture": { "type": "string" },
+        "origin": { "type": "string" },
+        "source_version": { "type": "string" },
         "purl": { "type": "string" },
         "indirect": { "type": "boolean" },
         "license": { "type": "string" },
@@ -202,6 +290,9 @@
         "matched_rule": { "type": "string" },
         "published_at": { "type": "string", "format": "date-time" },
         "known_exploited": { "type": "boolean" },
+        "priority": { "$ref": "#/$defs/priority" },
+        "epss_score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "risk": { "$ref": "#/$defs/risk" },
         "ai_enrichment": { "$ref": "#/$defs/ai_enrichment" }
       }
     },

@@ -32,11 +32,18 @@ calvigil scan-binary [flags] <path>
 |:-----|:------|:--------|:------------|
 | `--format` | `-f` | `table` | Output format |
 | `--output` | `-o` | stdout | Output file path |
+| `--prioritize` | | `false` | Rank findings using KEV, EPSS, reachability, scope, exposure and fix availability |
+| `--environment` | | `unknown` | Deployment context for priority scoring |
+| `--fail-on-priority` | | disabled | Fail at or above `critical`, `high`, `medium` or `low` |
 | `--severity` | `-s` | all | Minimum severity filter |
 | `--offline` | | `false` | Extract embedded dependency inventory without vulnerability database calls |
 | `--verbose` | `-v` | `false` | Verbose output |
 
 ---
+
+## Release checks
+
+See [release checks]({% link commands/release-checks.md %}) for examples, network access, CI decisions and exception handling.
 
 ## Supported Binary Types
 

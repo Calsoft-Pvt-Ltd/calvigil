@@ -25,6 +25,7 @@ var allEcosystems = []models.Ecosystem{
 	models.EcosystemRubyGem,
 	models.EcosystemPHP,
 	models.EcosystemConan,
+	models.EcosystemDEB, models.EcosystemAPK, models.EcosystemRPM,
 }
 
 func init() {
@@ -36,9 +37,27 @@ func (r *TableReporter) Report(result *models.ScanResult, w io.Writer) error {
 		return r.reportLicenseOnly(result, w)
 	}
 
+	if summary := imageSummary(result.ImageOS); summary != "" {
+		fmt.Fprintln(w, summary)
+	}
+	if summary := policySummary(result); summary != "" {
+		fmt.Fprintln(w, summary)
+		for _, line := range policyEvidence(result, 0) {
+			fmt.Fprintln(w, "  -", line)
+		}
+	}
 	hasSupplyChainFindings := result.SupplyChainRisk != nil && result.SupplyChainRisk.FindingCount > 0
 	if len(result.Vulnerabilities) == 0 && len(result.IntegrityIssues) == 0 && len(result.ConsistencyIssues) == 0 && !hasSupplyChainFindings {
-		fmt.Fprintf(w, "\n✅ No vulnerabilities found in %s\n", result.ProjectPath)
+		if imageNeedsReview(result.ImageOS) {
+			fmt.Fprintln(w, "OS coverage requires review.")
+			for _, warning := range result.Errors {
+				fmt.Fprintln(w, "  -", warning)
+			}
+		} else if result.ImageOS != nil || result.Cooldown != nil || result.Prioritization != nil {
+			fmt.Fprintln(w, "No findings match the selected severity filter.")
+		} else {
+			fmt.Fprintf(w, "\n✅ No vulnerabilities found in %s\n", result.ProjectPath)
+		}
 		fmt.Fprintf(w, "   Scanned %d packages across %d ecosystems in %s\n\n",
 			result.TotalPackages, len(result.Ecosystems), result.Duration.Round(1e8))
 		if result.SupplyChainRisk != nil {
@@ -50,9 +69,11 @@ func (r *TableReporter) Report(result *models.ScanResult, w io.Writer) error {
 	// Sort by severity (critical first)
 	vulns := make([]models.Vulnerability, len(result.Vulnerabilities))
 	copy(vulns, result.Vulnerabilities)
-	sort.Slice(vulns, func(i, j int) bool {
-		return vulns[i].Severity.Rank() > vulns[j].Severity.Rank()
-	})
+	if result.Prioritization == nil {
+		sort.Slice(vulns, func(i, j int) bool {
+			return vulns[i].Severity.Rank() > vulns[j].Severity.Rank()
+		})
+	}
 
 	// Print header
 	fmt.Fprintf(w, "\n🔍 Calvigil Scan Results for %s\n", result.ProjectPath)
@@ -276,7 +297,9 @@ func printDepTable(w io.Writer, vulns []models.Vulnerability) {
 
 	for _, v := range vulns {
 		depType := "Direct"
-		if v.Package.Indirect {
+		if v.Package.Kind == "os" {
+			depType = "OS"
+		} else if v.Package.Indirect {
 			depType = "Transitive"
 		}
 		id := v.ID

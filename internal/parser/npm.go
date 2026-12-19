@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -26,11 +27,17 @@ type npmLockfile struct {
 }
 
 type npmPackage struct {
-	Version   string      `json:"version"`
-	Dev       bool        `json:"dev"`
-	License   interface{} `json:"license"`   // Can be string or {"type":"MIT"}
-	Integrity string      `json:"integrity"` // Subresource integrity hash
-	Resolved  string      `json:"resolved"`  // Registry URL
+	Dependencies         map[string]string `json:"dependencies"`
+	DevDependencies      map[string]string `json:"devDependencies"`
+	OptionalDependencies map[string]string `json:"optionalDependencies"`
+	PeerDependencies     map[string]string `json:"peerDependencies"`
+	Name                 string            `json:"name"`
+	Link                 bool              `json:"link"`
+	Version              string            `json:"version"`
+	Dev                  bool              `json:"dev"`
+	License              interface{}       `json:"license"`   // Can be string or {"type":"MIT"}
+	Integrity            string            `json:"integrity"` // Subresource integrity hash
+	Resolved             string            `json:"resolved"`  // Registry URL
 }
 
 type npmDep struct {
@@ -41,22 +48,30 @@ type npmDep struct {
 	Dependencies map[string]npmDep `json:"dependencies"` // nested = transitive
 }
 
+func publicNPM(resolved string) bool {
+	if resolved == "" {
+		return true
+	}
+	u, err := url.Parse(resolved)
+	return err == nil && u.Scheme == "https" && u.User == nil && (u.Host == "registry.npmjs.org" || u.Host == "registry.yarnpkg.com")
+}
+
 func (p *NpmLockParser) Parse(r io.Reader, filePath string) ([]models.Package, error) {
 	var lock npmLockfile
 	if err := json.NewDecoder(r).Decode(&lock); err != nil {
 		return nil, err
 	}
 
-	// v2/v3: use "packages" (flat map, path nesting depth determines direct vs transitive)
+	// Hoisted transitive dependencies can live at depth one. Prefer the
+	// root's declared dependencies and fall back to path depth for older locks.
 	if len(lock.Packages) > 0 {
-		// Collect top-level direct dependency names from root package's deps
-		directNames := make(map[string]bool)
-		if root, ok := lock.Packages[""]; ok {
-			// The root entry doesn't expose a deps list in the flat format,
-			// so top-level is identified by path depth: "node_modules/name" (one level).
-			_ = root
+		root := lock.Packages[""]
+		directNames := map[string]bool{}
+		for _, group := range []map[string]string{root.Dependencies, root.DevDependencies, root.OptionalDependencies, root.PeerDependencies} {
+			for name := range group {
+				directNames[name] = true
+			}
 		}
-
 		var packages []models.Package
 		for path, pkg := range lock.Packages {
 			if path == "" {
@@ -69,25 +84,19 @@ func (p *NpmLockParser) Parse(r io.Reader, filePath string) ([]models.Package, e
 			if pkg.Version == "" {
 				continue
 			}
-
-			// Direct deps live at "node_modules/<name>" (exactly one level).
-			// Transitive deps are nested: "node_modules/a/node_modules/b"
-			nmCount := strings.Count(path, "node_modules/")
-			indirect := nmCount > 1
-
-			// Track direct names for reference
-			if !indirect {
-				directNames[name] = true
+			indirect := strings.Count(path, "node_modules/") > 1 || (len(directNames) > 0 && !directNames[name])
+			if pkg.Name != "" {
+				name = pkg.Name
 			}
-
 			packages = append(packages, models.Package{
-				Name:      name,
-				Version:   pkg.Version,
-				Ecosystem: models.EcosystemNpm,
-				FilePath:  filePath,
-				Indirect:  indirect,
-				License:   extractNpmLicense(pkg.License),
-				Integrity: pkg.Integrity,
+				Name:                name,
+				Version:             pkg.Version,
+				RegistryUnavailable: pkg.Link || !strings.Contains(path, "node_modules/") || !publicNPM(pkg.Resolved),
+				Ecosystem:           models.EcosystemNpm,
+				FilePath:            filePath,
+				Indirect:            indirect,
+				License:             extractNpmLicense(pkg.License),
+				Integrity:           pkg.Integrity,
 			})
 		}
 		return packages, nil
@@ -102,12 +111,13 @@ func (p *NpmLockParser) Parse(r io.Reader, filePath string) ([]models.Package, e
 				continue
 			}
 			packages = append(packages, models.Package{
-				Name:      name,
-				Version:   dep.Version,
-				Ecosystem: models.EcosystemNpm,
-				FilePath:  filePath,
-				Indirect:  indirect,
-				Integrity: dep.Integrity,
+				Name:                name,
+				Version:             dep.Version,
+				RegistryUnavailable: !publicNPM(dep.Resolved),
+				Ecosystem:           models.EcosystemNpm,
+				FilePath:            filePath,
+				Indirect:            indirect,
+				Integrity:           dep.Integrity,
 			})
 			if dep.Dependencies != nil {
 				walkDeps(dep.Dependencies, true)
@@ -147,6 +157,7 @@ func (p *YarnLockParser) Parse(r io.Reader, filePath string) ([]models.Package, 
 	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
 
 	var currentName string
+	lastIndex := -1
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -159,9 +170,14 @@ func (p *YarnLockParser) Parse(r io.Reader, filePath string) ([]models.Package, 
 		// Check for package entry
 		if matches := yarnEntryRegex.FindStringSubmatch(line); len(matches) >= 2 {
 			currentName = matches[1]
+			lastIndex = -1
 			continue
 		}
 
+		if resolved, ok := strings.CutPrefix(strings.TrimSpace(line), "resolved "); ok && lastIndex >= 0 {
+			packages[lastIndex].RegistryUnavailable = !publicNPM(strings.Trim(resolved, "\""))
+			continue
+		}
 		// Check for version line
 		if currentName != "" {
 			if matches := yarnVersionRegex.FindStringSubmatch(line); len(matches) >= 2 {
@@ -171,6 +187,7 @@ func (p *YarnLockParser) Parse(r io.Reader, filePath string) ([]models.Package, 
 					Ecosystem: models.EcosystemNpm,
 					FilePath:  filePath,
 				})
+				lastIndex = len(packages) - 1
 				currentName = ""
 			}
 		}
@@ -202,14 +219,19 @@ func (p *PnpmLockParser) Parse(r io.Reader, filePath string) ([]models.Package, 
 	}
 
 	var packages []models.Package
-	for key := range lock.Packages {
+	for key, metadata := range lock.Packages {
 		matches := pnpmKeyRegex.FindStringSubmatch(key)
 		if len(matches) >= 3 {
+			version, _, _ := strings.Cut(matches[2], "(")
+			meta, _ := metadata.(map[string]any)
+			resolution, _ := meta["resolution"].(map[string]any)
+			tarball, _ := resolution["tarball"].(string)
 			packages = append(packages, models.Package{
-				Name:      matches[1],
-				Version:   matches[2],
-				Ecosystem: models.EcosystemNpm,
-				FilePath:  filePath,
+				Name:                matches[1],
+				Version:             version,
+				RegistryUnavailable: !publicNPM(tarball),
+				Ecosystem:           models.EcosystemNpm,
+				FilePath:            filePath,
 			})
 		}
 	}

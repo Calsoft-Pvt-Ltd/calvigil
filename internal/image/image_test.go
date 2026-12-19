@@ -213,6 +213,14 @@ func TestExtractPackages_SyftFailure(t *testing.T) {
 	}
 }
 
+func parseSBOM(data []byte) ([]models.Package, error) {
+	inv, err := readInventory(strings.NewReader(string(data)), maxSBOMBytes, maxArtifacts)
+	if err != nil {
+		return nil, err
+	}
+	return inv.packages, nil
+}
+
 func TestParseSBOM(t *testing.T) {
 	input := `{
 		"artifacts": [

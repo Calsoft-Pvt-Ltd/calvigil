@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/feeds"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/models"
 )
 
@@ -51,10 +52,22 @@ type osvBatchResponse struct {
 }
 
 type osvQueryResult struct {
-	Vulns []osvVuln `json:"vulns"`
+	NextPageToken string    `json:"next_page_token,omitempty"`
+	Vulns         []osvVuln `json:"vulns"`
+}
+
+// A null result would otherwise be indistinguishable from an empty list of
+// advisories for a successfully queried package.
+func (r *osvQueryResult) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(data, []byte("null")) {
+		return fmt.Errorf("null OSV query result")
+	}
+	type result osvQueryResult
+	return json.Unmarshal(data, (*result)(r))
 }
 
 type osvVuln struct {
+	Withdrawn        *time.Time             `json:"withdrawn,omitempty"`
 	ID               string                 `json:"id"`
 	Summary          string                 `json:"summary"`
 	Details          string                 `json:"details"`
@@ -72,6 +85,7 @@ type osvSeverity struct {
 }
 
 type osvAffected struct {
+	Versions   []string      `json:"versions,omitempty"`
 	Package    osvPackage    `json:"package"`
 	Ranges     []osvRange    `json:"ranges"`
 	Severities []osvSeverity `json:"severity"`
@@ -83,8 +97,10 @@ type osvRange struct {
 }
 
 type osvEvent struct {
-	Introduced string `json:"introduced,omitempty"`
-	Fixed      string `json:"fixed,omitempty"`
+	LastAffected string `json:"last_affected,omitempty"`
+	Limit        string `json:"limit,omitempty"`
+	Introduced   string `json:"introduced,omitempty"`
+	Fixed        string `json:"fixed,omitempty"`
 }
 
 type osvReference struct {
@@ -149,30 +165,9 @@ func (m *OSVMatcher) queryBatch(ctx context.Context, packages []models.Package) 
 		}
 	}
 
-	body, err := json.Marshal(batchReq)
+	batchResp, err := m.lookupBatch(ctx, batchReq)
 	if err != nil {
-		return nil, fmt.Errorf("marshal osv request: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, osvBatchURL, bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("create osv request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := m.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("osv api request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("osv api returned status %d", resp.StatusCode)
-	}
-
-	var batchResp osvBatchResponse
-	if err := json.NewDecoder(resp.Body).Decode(&batchResp); err != nil {
-		return nil, fmt.Errorf("decode osv response: %w", err)
+		return nil, err
 	}
 
 	// The batch endpoint only returns vuln IDs. We need to fetch full details
@@ -252,6 +247,36 @@ func (m *OSVMatcher) queryBatch(ctx context.Context, packages []models.Package) 
 	return vulns, nil
 }
 
+func (m *OSVMatcher) lookupBatch(ctx context.Context, batchReq osvBatchRequest) (*osvBatchResponse, error) {
+	body, err := json.Marshal(batchReq)
+	if err != nil {
+		return nil, fmt.Errorf("marshal osv request: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, osvBatchURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("create osv request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := m.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("osv api request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("osv api returned status %d", resp.StatusCode)
+	}
+
+	var batchResp osvBatchResponse
+	if err := feeds.Decode(resp.Body, 8<<20, &batchResp); err != nil {
+		return nil, fmt.Errorf("decode osv response: %w", err)
+	}
+
+	return &batchResp, nil
+}
+
 func osvVulnToVulnerability(v osvVuln, pkg models.Package) models.Vulnerability {
 	vuln := models.Vulnerability{
 		ID:          v.ID,
@@ -304,7 +329,7 @@ func (m *OSVMatcher) fetchVulnDetails(ctx context.Context, id string) (*osvVuln,
 	}
 
 	var vuln osvVuln
-	if err := json.NewDecoder(resp.Body).Decode(&vuln); err != nil {
+	if err := feeds.Decode(resp.Body, 2<<20, &vuln); err != nil {
 		return nil, err
 	}
 

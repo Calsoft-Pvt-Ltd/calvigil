@@ -67,6 +67,10 @@ Use --supply-chain-guard to flag suspicious dependency drift, package metadata, 
 
 func init() {
 	rootCmd.AddCommand(scanCmd)
+	priorityFlags(scanCmd, &scanOpts.Priority)
+	scanCmd.Flags().DurationVar(&scanOpts.Cooldown.Minimum, "minimum-package-age", 0, "minimum npm/PyPI release age (e.g. 72h, disabled by default)")
+	scanCmd.Flags().StringVar(&scanOpts.Cooldown.Policy, "package-age-policy", "warn", "cooldown policy (warn, require-approval, block)")
+	scanCmd.Flags().StringVar(&scanOpts.Cooldown.Exceptions, "package-age-exceptions", "", "trusted JSON file of approved, expiring release exceptions")
 
 	scanCmd.Flags().StringVarP(&scanOpts.Format, "format", "f", "table", "output format: table, json, sarif, cyclonedx, openvex, spdx, html, pdf")
 	scanCmd.Flags().StringVarP(&scanOpts.OutputFile, "output", "o", "", "write output to file (default: stdout)")
@@ -93,6 +97,9 @@ func init() {
 }
 
 func runScan(cmd *cobra.Command, args []string) error {
+	if cmd.Flags().Changed("minimum-package-age") && scanOpts.Cooldown.Minimum <= 0 {
+		return fmt.Errorf("--minimum-package-age must be positive")
+	}
 	// Determine scan path
 	if len(args) > 0 {
 		scanOpts.Path = args[0]

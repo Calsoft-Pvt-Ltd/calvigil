@@ -19,23 +19,26 @@ const (
 )
 
 type pdfReportData struct {
-	Title        string
-	ProjectPath  string
-	ProjectName  string
-	GeneratedAt  string
-	ScannedAt    string
-	Duration     string
-	PackageMeta  string
-	Ecosystems   []string
-	LogoDataURL  template.URL
-	Summary      pdfSummary
-	Gate         pdfReleaseGate
-	TOC          []pdfTOCItem
-	Supply       pdfSupplySection
-	Slop         pdfSlopSection
-	Dependencies pdfDependencySection
-	Code         pdfCodeSection
-	Warnings     []string
+	PolicySummary  string
+	PolicyEvidence []string
+	ImageSummary   string
+	Title          string
+	ProjectPath    string
+	ProjectName    string
+	GeneratedAt    string
+	ScannedAt      string
+	Duration       string
+	PackageMeta    string
+	Ecosystems     []string
+	LogoDataURL    template.URL
+	Summary        pdfSummary
+	Gate           pdfReleaseGate
+	TOC            []pdfTOCItem
+	Supply         pdfSupplySection
+	Slop           pdfSlopSection
+	Dependencies   pdfDependencySection
+	Code           pdfCodeSection
+	Warnings       []string
 }
 
 type pdfSummary struct {
@@ -199,23 +202,36 @@ func buildPDFReportData(result *models.ScanResult) pdfReportData {
 
 	summary := buildPDFSummary(result)
 	gate := buildPDFGate(summary)
+	if gate.Class == "ok" && imageNeedsReview(result.ImageOS) {
+		gate = pdfReleaseGate{Status: "OS coverage requires review", Label: "RELEASE GATE", Badge: "review_before_release", Class: "high",
+			Body:    "Check distribution support and advisory coverage before release.",
+			Actions: []string{"Review the image inventory and scanner warnings."}}
+	}
+	if result.PolicyError() != nil {
+		gate = pdfReleaseGate{Class: "critical", Status: "Release blocked by policy", Label: "RELEASE GATE", Badge: "block_release", Body: "Resolve the selected policy checks before promotion.", Actions: []string{"Review policy evidence and recommended actions."}}
+	} else if gate.Class == "ok" && policyReview(result) {
+		gate = pdfReleaseGate{Class: "high", Status: "Review policy evidence", Label: "RELEASE GATE", Badge: "review_before_release", Body: "Review the selected policy checks before promotion.", Actions: []string{"Review policy evidence and recommended actions."}}
+	}
 	supply := buildPDFSupply(result)
 	slop := buildPDFSlop(result)
 	deps := buildPDFDependencies(result)
 	code := buildPDFCode(result)
 
 	return pdfReportData{
-		Title:       "Calvigil Security Report",
-		ProjectPath: projectPath,
-		ProjectName: projectName,
-		GeneratedAt: now.Format("Mon, 02 Jan 2006 15:04:05 MST"),
-		ScannedAt:   pdfTime(result.ScannedAt),
-		Duration:    pdfDuration(result.Duration),
-		PackageMeta: fmt.Sprintf("%d packages", result.TotalPackages),
-		Ecosystems:  pdfEcosystems(result.Ecosystems),
-		LogoDataURL: logoDataURL(logoPNG),
-		Summary:     summary,
-		Gate:        gate,
+		PolicySummary:  policySummary(result),
+		PolicyEvidence: policyEvidence(result, 50),
+		ImageSummary:   imageSummary(result.ImageOS),
+		Title:          "Calvigil Security Report",
+		ProjectPath:    projectPath,
+		ProjectName:    projectName,
+		GeneratedAt:    now.Format("Mon, 02 Jan 2006 15:04:05 MST"),
+		ScannedAt:      pdfTime(result.ScannedAt),
+		Duration:       pdfDuration(result.Duration),
+		PackageMeta:    fmt.Sprintf("%d packages", result.TotalPackages),
+		Ecosystems:     pdfEcosystems(result.Ecosystems),
+		LogoDataURL:    logoDataURL(logoPNG),
+		Summary:        summary,
+		Gate:           gate,
 		TOC: []pdfTOCItem{
 			{Number: "01", Title: "Executive overview", Description: "Release posture, severity mix, scan facts, and immediate actions.", Page: "3"},
 			{Number: "02", Title: "Supply chain guard", Description: "Dependency provenance, install behavior, and lockfile consistency signals.", Page: "4"},
@@ -456,7 +472,9 @@ func buildPDFDependencies(result *models.ScanResult) pdfDependencySection {
 	total := 0
 	for _, k := range keys {
 		items := groups[k]
-		sortPDFDependencyFindings(items)
+		if result.Prioritization == nil {
+			sortPDFDependencyFindings(items)
+		}
 		total += len(items)
 		if len(items) > pdfMaxDepsPerEco {
 			items = items[:pdfMaxDepsPerEco]
@@ -639,6 +657,9 @@ func pdfFileRef(path string, line int) string {
 }
 
 func pdfScope(pkg models.Package) string {
+	if pkg.Kind == "os" {
+		return "OS"
+	}
 	if pkg.Indirect {
 		return "transitive"
 	}

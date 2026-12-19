@@ -102,6 +102,28 @@ jobs:
       - name: Smoke test image
         run: docker run --rm calvigil:smoke version
 
+      - name: Check OS inventory against the built Docker archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --proto '=https' --max-time 120 \
+            https://github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_amd64.tar.gz -o syft.tar.gz
+          echo '8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8  syft.tar.gz' | sha256sum --check -
+          tar -xzf syft.tar.gz syft
+          docker image save calvigil:smoke -o smoke.tar
+          chmod 0555 syft
+          chmod 0444 smoke.tar
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev -e HOME=/tmp -e CALVIGIL_SECRET_BACKEND=file \
+            -v "$RUNNER_TEMP/syft:/usr/local/bin/syft:ro" -v "$RUNNER_TEMP/smoke.tar:/work/smoke.tar:ro" \
+            calvigil:smoke scan-image docker-archive:/work/smoke.tar --os-scan --recommend-fixes \
+            --offline --prioritize --environment production --format json > inventory.json
+          jq -e '.image_os.distribution == "alpine" and .image_os.coverage == "inventory_only"
+            and .image_os.os_packages > 0 and .image_os.checked_packages == 0
+            and .prioritization.environment == "production"
+            and any(.packages[]; .kind == "os" and .ecosystem == "APK" and .origin != null)' inventory.json
+
       - name: Docker metadata
         id: meta
         uses: docker/metadata-action@v5

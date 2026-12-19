@@ -15,6 +15,7 @@ import (
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/analyzer"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/cache"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/config"
+	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/cooldown"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/detector"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/fsutil"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/license"
@@ -37,6 +38,12 @@ type Scanner struct {
 
 // New creates a new Scanner from the given options.
 func New(opts models.ScanOptions) (*Scanner, error) {
+	if err := cooldown.Validate(opts.Cooldown); err != nil {
+		return nil, err
+	}
+	if err := matcher.ValidatePriority(opts.Priority); err != nil {
+		return nil, err
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, fmt.Errorf("failed to load config: %w", err)
@@ -116,14 +123,23 @@ func (s *Scanner) Run(ctx context.Context) error {
 				fmt.Fprintf(os.Stderr, "   Found %d license issues\n\n", len(issues))
 			}
 		}
-	} else if s.opts.VerifyIntegrity {
-		// Even with --skip-deps, parse manifests for integrity verification
+	} else if s.opts.VerifyIntegrity || s.opts.Cooldown.Minimum > 0 {
+		// Even with --skip-deps, parse manifests for integrity and age checks
 		allPackages, errs := s.parsePackages(files)
 		result.TotalPackages = len(allPackages)
 		result.Packages = allPackages
 		result.Errors = append(result.Errors, errs...)
 	}
 
+	if s.opts.Cooldown.Minimum > 0 {
+		result.Cooldown, err = cooldown.Evaluate(ctx, result.Packages, s.opts.Cooldown, s.opts.Offline, len(result.Errors) > 0, start.UTC())
+		if err != nil {
+			return err
+		}
+		if result.Cooldown.CoverageGap != "" {
+			result.Errors = append(result.Errors, result.Cooldown.CoverageGap)
+		}
+	}
 	// Step 2a: Supply chain checks (run regardless of --skip-deps)
 	if len(result.Packages) > 0 {
 		// Lockfile integrity verification
@@ -211,6 +227,11 @@ func (s *Scanner) Run(ctx context.Context) error {
 		}
 	}
 
+	// Evaluate the gate against all findings. Severity filtering only affects presentation.
+	result.Vulnerabilities = allVulns
+	if err := matcher.Prioritize(ctx, result, s.opts.Priority, s.opts.Offline); err != nil {
+		return err
+	}
 	// Step 4: Filter by severity if specified
 	if s.opts.SeverityFilter != "" {
 		allVulns = filterBySeverity(allVulns, s.opts.SeverityFilter)
@@ -221,7 +242,10 @@ func (s *Scanner) Run(ctx context.Context) error {
 	result.Duration = time.Since(start)
 
 	// Step 5: Report results
-	return s.writeReport(result)
+	if err := s.writeReport(result); err != nil {
+		return err
+	}
+	return result.PolicyError()
 }
 
 // parsePackages parses all manifest files and returns the discovered packages.
@@ -340,7 +364,7 @@ func (s *Scanner) scanDependencies(ctx context.Context, files []detector.Detecte
 
 	// Enrich with the CISA Known Exploited Vulnerabilities catalog. This is
 	// best-effort: failures never alter or remove findings.
-	if len(vulns) > 0 {
+	if len(vulns) > 0 && !s.opts.Priority.Enabled {
 		kev := matcher.NewKEVEnricher()
 		if kevErr := kev.Enrich(ctx, vulns); kevErr != nil {
 			if s.opts.Verbose {

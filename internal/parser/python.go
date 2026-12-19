@@ -23,7 +23,7 @@ func init() {
 }
 
 // requirementRegex matches lines like: package==1.2.3 or package>=1.2.3
-var requirementRegex = regexp.MustCompile(`^([a-zA-Z0-9][a-zA-Z0-9._-]*)\s*(?:==|>=|<=|~=|!=|>|<)\s*([^\s,;#]+)`)
+var requirementRegex = regexp.MustCompile(`^([a-zA-Z0-9][a-zA-Z0-9._-]*)(?:\[[^\]]+\])?\s*(==|>=|<=|~=|!=|>|<)\s*([^\s,;#]+)`)
 
 func (p *RequirementsTxtParser) Parse(r io.Reader, filePath string) ([]models.Package, error) {
 	var packages []models.Package
@@ -38,12 +38,13 @@ func (p *RequirementsTxtParser) Parse(r io.Reader, filePath string) ([]models.Pa
 		}
 
 		matches := requirementRegex.FindStringSubmatch(line)
-		if len(matches) >= 3 {
+		if len(matches) >= 4 {
 			packages = append(packages, models.Package{
-				Name:      strings.ToLower(matches[1]),
-				Version:   matches[2],
-				Ecosystem: models.EcosystemPyPI,
-				FilePath:  filePath,
+				Name:                strings.ToLower(matches[1]),
+				Version:             matches[3],
+				RegistryUnavailable: matches[2] != "==",
+				Ecosystem:           models.EcosystemPyPI,
+				FilePath:            filePath,
 			})
 		}
 	}
@@ -60,6 +61,7 @@ type pipfileLock struct {
 }
 
 type pipfilePackage struct {
+	Index   string `json:"index"`
 	Version string `json:"version"`
 }
 
@@ -70,16 +72,19 @@ func (p *PipfileLockParser) Parse(r io.Reader, filePath string) ([]models.Packag
 	}
 
 	var packages []models.Package
-	for name, pkg := range lock.Default {
-		version := strings.TrimPrefix(pkg.Version, "==")
-		packages = append(packages, models.Package{
-			Name:      strings.ToLower(name),
-			Version:   version,
-			Ecosystem: models.EcosystemPyPI,
-			FilePath:  filePath,
-		})
-	}
+	for _, group := range []map[string]pipfilePackage{lock.Default, lock.Develop} {
+		for name, pkg := range group {
+			version := strings.TrimPrefix(pkg.Version, "==")
+			packages = append(packages, models.Package{
+				Name:                strings.ToLower(name),
+				Version:             version,
+				RegistryUnavailable: !strings.HasPrefix(pkg.Version, "==") || (pkg.Index != "" && pkg.Index != "pypi"),
+				Ecosystem:           models.EcosystemPyPI,
+				FilePath:            filePath,
+			})
+		}
 
+	}
 	return packages, nil
 }
 
@@ -192,6 +197,8 @@ func normalizePyName(s string) string {
 	return strings.ToLower(strings.TrimSpace(s))
 }
 
+var publicPyPISource = regexp.MustCompile(`^source\s*=\s*\{\s*registry\s*=\s*"https://pypi\.org/simple/?"\s*\}$`)
+
 func (p *PoetryLockParser) Parse(r io.Reader, filePath string) ([]models.Package, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
@@ -205,49 +212,44 @@ func (p *PoetryLockParser) Parse(r io.Reader, filePath string) ([]models.Package
 	var packages []models.Package
 	lines := strings.Split(string(data), "\n")
 
-	var currentName, currentVersion string
-	inPackage := false
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-
-		if line == "[[package]]" {
-			// Save previous package
-			if inPackage && currentName != "" && currentVersion != "" {
-				packages = append(packages, models.Package{
-					Name:      strings.ToLower(currentName),
-					Version:   currentVersion,
-					Ecosystem: models.EcosystemPyPI,
-					FilePath:  filePath,
-					Indirect:  hasDirect && !directNames[strings.ToLower(currentName)],
-				})
-			}
-			currentName = ""
-			currentVersion = ""
-			inPackage = true
-			continue
+	var name, version string
+	var inPackage, unavailable bool
+	save := func() {
+		if name == "" || version == "" {
+			return
 		}
-
-		if inPackage {
-			if strings.HasPrefix(line, "name") {
-				currentName = extractTOMLString(line)
-			} else if strings.HasPrefix(line, "version") {
-				currentVersion = extractTOMLString(line)
-			}
-		}
-	}
-
-	// Don't forget the last package
-	if inPackage && currentName != "" && currentVersion != "" {
 		packages = append(packages, models.Package{
-			Name:      strings.ToLower(currentName),
-			Version:   currentVersion,
-			Ecosystem: models.EcosystemPyPI,
-			FilePath:  filePath,
-			Indirect:  hasDirect && !directNames[strings.ToLower(currentName)],
+			Name: name, Version: version, Ecosystem: models.EcosystemPyPI, FilePath: filePath,
+			Indirect: hasDirect && !directNames[name], RegistryUnavailable: unavailable,
 		})
 	}
-
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "[[package]]":
+			save()
+			name, version = "", ""
+			inPackage, unavailable = true, false
+		case line == "[package.source]":
+			// Poetry uses this section for Git, path and alternate sources.
+			unavailable = true
+			inPackage = false
+		case strings.HasPrefix(line, "["):
+			inPackage = false
+		case inPackage:
+			key, _, _ := strings.Cut(line, "=")
+			switch strings.TrimSpace(key) {
+			case "name":
+				name = strings.ToLower(extractTOMLString(line))
+			case "version":
+				version = extractTOMLString(line)
+			case "source":
+				// uv writes an inline source table. Never follow lockfile URLs.
+				unavailable = !publicPyPISource.MatchString(line)
+			}
+		}
+	}
+	save()
 	return packages, nil
 }
 

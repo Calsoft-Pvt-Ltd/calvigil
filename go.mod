@@ -5,10 +5,13 @@ go 1.26.12
 require (
 	github.com/chromedp/chromedp v0.24.8
 	github.com/jedib0t/go-pretty/v6 v6.9.6
+	github.com/knqyf263/go-apk-version v0.0.0-20200609155635-041fdbb8563f
+	github.com/knqyf263/go-deb-version v0.0.0-20241115132648-6f4aee6ccd23
 	github.com/pdfcpu/pdfcpu v0.16.4
 	github.com/sashabaranov/go-openai v1.44.0
 	github.com/spf13/cobra v1.10.2
 	github.com/zalando/go-keyring v0.2.9
+	go.uber.org/goleak v1.3.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/mod v0.44.0
 )

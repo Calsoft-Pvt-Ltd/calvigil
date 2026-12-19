@@ -23,9 +23,15 @@ type sarifReport struct {
 	Runs    []sarifRun `json:"runs"`
 }
 
+type sarifPolicy struct {
+	ImageOS        *models.ImageOS        `json:"image_os,omitempty"`
+	Cooldown       *models.Cooldown       `json:"cooldown,omitempty"`
+	Prioritization *models.Prioritization `json:"prioritization,omitempty"`
+}
 type sarifRun struct {
-	Tool    sarifTool     `json:"tool"`
-	Results []sarifResult `json:"results"`
+	Properties *sarifPolicy  `json:"properties,omitempty"`
+	Tool       sarifTool     `json:"tool"`
+	Results    []sarifResult `json:"results"`
 }
 
 type sarifTool struct {
@@ -52,10 +58,11 @@ type sarifRuleConfig struct {
 }
 
 type sarifResult struct {
-	RuleID    string          `json:"ruleId"`
-	Level     string          `json:"level"`
-	Message   sarifMessage    `json:"message"`
-	Locations []sarifLocation `json:"locations,omitempty"`
+	Properties map[string]any  `json:"properties,omitempty"`
+	RuleID     string          `json:"ruleId"`
+	Level      string          `json:"level"`
+	Message    sarifMessage    `json:"message"`
+	Locations  []sarifLocation `json:"locations,omitempty"`
 }
 
 type sarifMessage struct {
@@ -81,11 +88,16 @@ type sarifRegion struct {
 }
 
 func (r *SARIFReporter) Report(result *models.ScanResult, w io.Writer) error {
+	var policy *sarifPolicy
+	if result.ImageOS != nil || result.Cooldown != nil || result.Prioritization != nil {
+		policy = &sarifPolicy{result.ImageOS, result.Cooldown, result.Prioritization}
+	}
 	report := sarifReport{
 		Schema:  "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
 		Version: "2.1.0",
 		Runs: []sarifRun{
 			{
+				Properties: policy,
 				Tool: sarifTool{
 					Driver: sarifDriver{
 						Name:           "calvigil",
@@ -144,6 +156,9 @@ func buildResults(vulns []models.Vulnerability, projectPath string) []sarifResul
 			Message: sarifMessage{Text: formatSARIFMessage(v)},
 		}
 
+		if v.Risk != nil {
+			r.Properties = map[string]any{"priority": v.Priority, "risk": v.Risk, "epss_score": v.EPSSScore}
+		}
 		// Add location if available
 		if v.FilePath != "" {
 			relPath, _ := filepath.Rel(projectPath, v.FilePath)

@@ -16,6 +16,7 @@ import (
 )
 
 var scanBinaryOpts struct {
+	priority models.PriorityOptions
 	Format   string
 	Output   string
 	Severity string
@@ -61,6 +62,7 @@ vulnerability databases.`,
 
 func init() {
 	rootCmd.AddCommand(scanBinaryCmd)
+	priorityFlags(scanBinaryCmd, &scanBinaryOpts.priority)
 
 	scanBinaryCmd.Flags().StringVarP(&scanBinaryOpts.Format, "format", "f", "table", "output format: table, json, sarif, cyclonedx, openvex, html, pdf")
 	scanBinaryCmd.Flags().StringVarP(&scanBinaryOpts.Output, "output", "o", "", "write output to file (default: stdout)")
@@ -69,6 +71,9 @@ func init() {
 }
 
 func runScanBinary(cmd *cobra.Command, args []string) error {
+	if err := matcher.ValidatePriority(scanBinaryOpts.priority); err != nil {
+		return err
+	}
 	target := args[0]
 	absPath, err := filepath.Abs(target)
 	if err != nil {
@@ -109,6 +114,9 @@ func runScanBinary(cmd *cobra.Command, args []string) error {
 			ProjectPath: absPath,
 			ScannedAt:   start,
 			Duration:    time.Since(start),
+		}
+		if err := matcher.Prioritize(cmd.Context(), result, scanBinaryOpts.priority, scanBinaryOpts.Offline); err != nil {
+			return err
 		}
 		rep := reporter.ForFormat(scanBinaryOpts.Format)
 		return writeReport(rep, result, scanBinaryOpts.Output)
@@ -170,11 +178,6 @@ func runScanBinary(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Filter by severity
-	if scanBinaryOpts.Severity != "" {
-		vulns = filterVulnsBySeverity(vulns, models.Severity(strings.ToUpper(scanBinaryOpts.Severity)))
-	}
-
 	// Collect unique ecosystems
 	ecoSet := make(map[models.Ecosystem]bool)
 	for _, p := range scanResult.Packages {
@@ -195,6 +198,13 @@ func runScanBinary(cmd *cobra.Command, args []string) error {
 		Duration:        time.Since(start),
 	}
 
+	if err := matcher.Prioritize(cmd.Context(), result, scanBinaryOpts.priority, scanBinaryOpts.Offline); err != nil {
+		return err
+	}
+	if scanBinaryOpts.Severity != "" {
+		result.Vulnerabilities = filterVulnsBySeverity(result.Vulnerabilities, models.Severity(strings.ToUpper(scanBinaryOpts.Severity)))
+	}
+	result.Duration = time.Since(start)
 	rep := reporter.ForFormat(scanBinaryOpts.Format)
 	return writeReport(rep, result, scanBinaryOpts.Output)
 }

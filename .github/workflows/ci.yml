@@ -90,7 +90,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Run scanner CLI regression suite
+      - name: Run scanner CLI regressions including image coverage, cooldowns and priority gates
         env:
           CALVIGIL_TEST_PDF_CHROME: '1'
         run: make test-integration

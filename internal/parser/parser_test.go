@@ -1093,3 +1093,27 @@ func TestVerifyNpmIntegrity_ServerError(t *testing.T) {
 		t.Error("should skip on server error")
 	}
 }
+
+func TestRegistryAndScopeEvidence(t *testing.T) {
+	for _, tt := range []struct {
+		file, raw             string
+		unavailable, indirect bool
+	}{
+		{"package-lock.json", `{"packages":{"":{"dependencies":{"lib":"1.0.0"}},"node_modules/hoisted":{"version":"1.0.0","resolved":"https://registry.npmjs.org/hoisted/file.tgz"}}}`, false, true},
+		{"package-lock.json", `{"packages":{"node_modules/private":{"version":"1.2.3","resolved":"https://registry.npmjs.org.example.com/private"}}}`, true, false},
+		{"package-lock.json", `{"dependencies":{"lib":{"version":"1.2.3","resolved":"file:local"}}}`, true, false},
+		{"yarn.lock", "lib@^1.0.0:\n  version \"1.0.0\"\n  resolved \"https://internal.invalid/file.tgz\"\n", true, false},
+		{"pnpm-lock.yaml", "packages:\n  lib@1.0.0:\n    resolution: {tarball: 'https://internal.invalid/lib'}\n", true, false},
+		{"requirements.txt", "library[extra]==1.0.0\n", false, false},
+		{"requirements.txt", "library>=1.0.0\n", true, false},
+		{"Pipfile.lock", `{"develop":{"lib":{"version":"==2.0","index":"internal"}}}`, true, false},
+		{"poetry.lock", "[[package]]\nname = \"lib\"\nversion = \"1.0\"\n[package.source]\ntype = \"git\"\n", true, false},
+		{"uv.lock", "[[package]]\nname = \"lib\"\nversion = \"1.0\"\nsource = { registry = \"https://pypi.org/simple\" }\n", false, false},
+		{"uv.lock", "[[package]]\nname = \"lib\"\nversion = \"1.0\"\nsource = { editable = \".\" }\n", true, false},
+	} {
+		pkgs, err := ForFile(tt.file).Parse(strings.NewReader(tt.raw), filepath.Join(t.TempDir(), tt.file))
+		if err != nil || len(pkgs) != 1 || pkgs[0].RegistryUnavailable != tt.unavailable || pkgs[0].Indirect != tt.indirect {
+			t.Errorf("%s got %+v %v", tt.file, pkgs, err)
+		}
+	}
+}

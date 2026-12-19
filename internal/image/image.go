@@ -2,10 +2,10 @@ package image
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,9 +16,12 @@ import (
 // Scanner scans container images for vulnerabilities by generating an SBOM
 // with syft and then matching packages against vulnerability databases.
 type Scanner struct {
-	imageRef string
-	verbose  bool
-	matchers []matcher.Matcher
+	imageRef     string
+	verbose      bool
+	matchers     []matcher.Matcher
+	osScan       bool
+	recommend    bool
+	distribution DistributionMatcher
 }
 
 // NewScanner creates a new container image scanner.
@@ -48,11 +51,12 @@ func (s *Scanner) Scan(ctx context.Context) (*models.ScanResult, error) {
 	}
 
 	// Step 1: Generate SBOM with syft
-	pkgs, err := s.extractPackages(ctx)
+	inv, err := s.extractPackages(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("SBOM extraction failed: %w", err)
 	}
 
+	pkgs := inv.packages
 	if s.verbose {
 		fmt.Fprintf(os.Stderr, "   Extracted %d packages from image SBOM\n", len(pkgs))
 	}
@@ -62,33 +66,34 @@ func (s *Scanner) Scan(ctx context.Context) (*models.ScanResult, error) {
 		pkgs[i].EnsurePURL()
 	}
 
-	// Step 2: Match against vulnerability databases
-	if len(s.matchers) == 0 {
-		if s.verbose {
-			fmt.Fprintf(os.Stderr, "Skipping vulnerability databases (--offline)\n\n")
+	result := s.result(pkgs, start)
+	candidates := pkgs
+	if s.osScan {
+		candidates, err = s.scanOS(ctx, inv, result)
+		if err != nil {
+			return nil, fmt.Errorf("OS advisory matching: %w", err)
 		}
-		return s.result(pkgs, nil, start), nil
 	}
-
+	if len(s.matchers) > 0 && len(candidates) > 0 {
+		aggregated := matcher.NewAggregatedMatcher(s.matchers...)
+		aggregated.SetVerbose(s.verbose)
+		vulns, err := aggregated.Match(ctx, candidates)
+		if err != nil {
+			return nil, fmt.Errorf("vulnerability matching failed: %w", err)
+		}
+		result.Vulnerabilities = append(result.Vulnerabilities, vulns...)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if s.verbose {
-		fmt.Fprintf(os.Stderr, "Querying vulnerability databases...\n")
+		fmt.Fprintf(os.Stderr, "   Found %d vulnerabilities in %d packages\n\n", len(result.Vulnerabilities), len(pkgs))
 	}
-
-	aggregated := matcher.NewAggregatedMatcher(s.matchers...)
-	aggregated.SetVerbose(s.verbose)
-	vulns, err := aggregated.Match(ctx, pkgs)
-	if err != nil {
-		return nil, fmt.Errorf("vulnerability matching failed: %w", err)
-	}
-
-	if s.verbose {
-		fmt.Fprintf(os.Stderr, "   Found %d vulnerabilities in %d packages\n\n", len(vulns), len(pkgs))
-	}
-
-	return s.result(pkgs, vulns, start), nil
+	result.Duration = time.Since(start)
+	return result, nil
 }
 
-func (s *Scanner) result(pkgs []models.Package, vulns []models.Vulnerability, start time.Time) *models.ScanResult {
+func (s *Scanner) result(pkgs []models.Package, start time.Time) *models.ScanResult {
 	// Collect unique ecosystems
 	ecoSet := make(map[models.Ecosystem]bool)
 	for _, p := range pkgs {
@@ -99,95 +104,14 @@ func (s *Scanner) result(pkgs []models.Package, vulns []models.Vulnerability, st
 		ecosystems = append(ecosystems, e)
 	}
 
+	slices.Sort(ecosystems)
 	return &models.ScanResult{
-		ProjectPath:     "image:" + s.imageRef,
-		Ecosystems:      ecosystems,
-		TotalPackages:   len(pkgs),
-		Packages:        pkgs,
-		Vulnerabilities: vulns,
-		ScannedAt:       start,
-		Duration:        time.Since(start),
+		ProjectPath:   "image:" + s.imageRef,
+		Ecosystems:    ecosystems,
+		TotalPackages: len(pkgs),
+		Packages:      pkgs,
+		ScannedAt:     start,
 	}
-}
-
-// syftJSON represents the relevant portion of syft JSON output.
-type syftJSON struct {
-	Artifacts []syftArtifact `json:"artifacts"`
-}
-
-type syftArtifact struct {
-	Name      string       `json:"name"`
-	Version   string       `json:"version"`
-	Type      string       `json:"type"`
-	Language  string       `json:"language"`
-	PURL      string       `json:"purl"`
-	Locations []syftLoc    `json:"locations"`
-	Metadata  syftMetadata `json:"metadata,omitempty"`
-}
-
-type syftLoc struct {
-	Path string `json:"path"`
-}
-
-type syftMetadata struct {
-	ManifestName string `json:"manifest-name,omitempty"`
-}
-
-// extractPackages runs syft against the image and parses the JSON output.
-func (s *Scanner) extractPackages(ctx context.Context) ([]models.Package, error) {
-	if !SyftAvailable() {
-		return nil, fmt.Errorf("syft is not installed; install from https://github.com/anchore/syft")
-	}
-
-	args := []string{s.imageRef, "-o", "json", "--quiet"}
-	cmd := exec.CommandContext(ctx, "syft", args...)
-	cmd.Stderr = os.Stderr
-
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("syft failed: %w", err)
-	}
-
-	return parseSBOM(out)
-}
-
-// parseSBOM parses raw syft JSON output into a package list.
-func parseSBOM(data []byte) ([]models.Package, error) {
-	var sbom syftJSON
-	if err := json.Unmarshal(data, &sbom); err != nil {
-		return nil, fmt.Errorf("cannot parse syft output: %w", err)
-	}
-
-	var pkgs []models.Package
-	for _, a := range sbom.Artifacts {
-		if a.Name == "" || a.Version == "" {
-			continue
-		}
-
-		eco := mapSyftType(a.Type, a.Language)
-		if eco == "" {
-			continue
-		}
-
-		filePath := ""
-		if len(a.Locations) > 0 {
-			filePath = a.Locations[0].Path
-		}
-
-		pkg := models.Package{
-			Name:      a.Name,
-			Version:   a.Version,
-			Ecosystem: eco,
-			FilePath:  filePath,
-		}
-		if a.PURL != "" {
-			pkg.PURL = a.PURL
-		}
-
-		pkgs = append(pkgs, pkg)
-	}
-
-	return pkgs, nil
 }
 
 // mapSyftType converts syft artifact type/language to our Ecosystem.
@@ -196,6 +120,8 @@ func mapSyftType(typ, language string) models.Ecosystem {
 	language = strings.ToLower(language)
 
 	switch {
+	case typ == "deb" || typ == "rpm" || typ == "apk":
+		return models.Ecosystem(strings.ToUpper(typ))
 	case typ == "npm" || language == "javascript" || language == "typescript":
 		return models.EcosystemNpm
 	case typ == "python" || language == "python" || typ == "pip" || typ == "wheel" || typ == "egg":
@@ -208,8 +134,7 @@ func mapSyftType(typ, language string) models.Ecosystem {
 		return models.Ecosystem("RubyGems")
 	case typ == "rust-crate" || language == "rust":
 		return models.Ecosystem("crates.io")
-	case typ == "deb" || typ == "rpm" || typ == "apk":
-		return models.Ecosystem(strings.ToUpper(typ))
+
 	default:
 		return ""
 	}

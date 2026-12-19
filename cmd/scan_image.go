@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/config"
 	imgscanner "github.com/Calsoft-Pvt-Ltd/calvigil/internal/image"
@@ -13,10 +14,13 @@ import (
 )
 
 var imageOpts struct {
-	format     string
-	outputFile string
-	severity   string
-	offline    bool
+	priority       models.PriorityOptions
+	format         string
+	outputFile     string
+	severity       string
+	offline        bool
+	osScan         bool
+	recommendFixes bool
 }
 
 var scanImageCmd = &cobra.Command{
@@ -35,10 +39,15 @@ The image argument can be:
   - A local archive: docker-archive:image.tar
   - A directory:      dir:/path/to/rootfs
 
-Use --offline to extract image package inventory without querying
-vulnerability databases.`,
+Use --os-scan for Debian, Ubuntu and Alpine source package advisories and
+release lifecycle checks. --recommend-fixes enables these checks and adds
+base image guidance. --offline skips vulnerability database calls. Syft may
+still need registry access to retrieve the image.`,
 	Example: `  # Scan a Docker image
   calvigil scan-image nginx:latest
+
+  # Check distribution fixes and base image support
+  calvigil scan-image myapp:1.0 --os-scan --recommend-fixes
 
   # Scan with JSON output
   calvigil scan-image python:3.12-slim --format json
@@ -57,18 +66,24 @@ vulnerability databases.`,
 
 func init() {
 	rootCmd.AddCommand(scanImageCmd)
+	priorityFlags(scanImageCmd, &imageOpts.priority)
 
 	scanImageCmd.Flags().StringVarP(&imageOpts.format, "format", "f", "table", "output format: table, json, sarif, cyclonedx, openvex, html, pdf")
 	scanImageCmd.Flags().StringVarP(&imageOpts.outputFile, "output", "o", "", "write output to file (default: stdout)")
 	scanImageCmd.Flags().StringVarP(&imageOpts.severity, "severity", "s", "", "minimum severity to report: critical, high, medium, low")
 	scanImageCmd.Flags().BoolVar(&imageOpts.offline, "offline", false, "extract image package inventory without vulnerability database calls")
+	scanImageCmd.Flags().BoolVar(&imageOpts.osScan, "os-scan", false, "check OS lifecycle and distribution-specific advisories")
+	scanImageCmd.Flags().BoolVar(&imageOpts.recommendFixes, "recommend-fixes", false, "recommend base image updates when supported by evidence (implies --os-scan)")
 }
 
 func runScanImage(cmd *cobra.Command, args []string) error {
+	if err := matcher.ValidatePriority(imageOpts.priority); err != nil {
+		return err
+	}
 	imageRef := args[0]
 
 	if !imgscanner.SyftAvailable() {
-		return fmt.Errorf("syft is not installed; install it from https://github.com/anchore/syft\n\n  brew install syft          # macOS\n  curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh  # Linux")
+		return fmt.Errorf("syft is not installed; install it from https://github.com/anchore/syft\n\n  brew install syft          # macOS\n  Linux: verify a release from https://github.com/anchore/syft/releases")
 	}
 
 	cfg, err := config.Load()
@@ -77,9 +92,12 @@ func runScanImage(cmd *cobra.Command, args []string) error {
 	}
 
 	var matchers []matcher.Matcher
+	var distro imgscanner.DistributionMatcher
 	if !imageOpts.offline {
+		osv := matcher.NewOSVMatcher()
+		distro = osv
 		matchers = []matcher.Matcher{
-			matcher.NewOSVMatcher(),
+			osv,
 			matcher.NewNVDMatcher(cfg.NVDKey),
 		}
 		if cfg.GitHubToken != "" {
@@ -88,6 +106,9 @@ func runScanImage(cmd *cobra.Command, args []string) error {
 	}
 
 	s := imgscanner.NewScanner(imageRef, verbose, matchers)
+	if imageOpts.osScan || imageOpts.recommendFixes {
+		s.EnableOSScan(distro, imageOpts.recommendFixes)
+	}
 	result, err := s.Scan(cmd.Context())
 	if err != nil {
 		return err
@@ -96,6 +117,10 @@ func runScanImage(cmd *cobra.Command, args []string) error {
 		enrichDependencyCVSS(cmd.Context(), cfg, result.Vulnerabilities, verbose)
 	}
 
+	if err := matcher.Prioritize(cmd.Context(), result, imageOpts.priority, imageOpts.offline); err != nil {
+		return err
+	}
+	result.Duration = time.Since(result.ScannedAt)
 	// Filter by severity (shared helper keeps validation consistent across commands)
 	if imageOpts.severity != "" {
 		result.Vulnerabilities = filterVulnsBySeverity(result.Vulnerabilities,

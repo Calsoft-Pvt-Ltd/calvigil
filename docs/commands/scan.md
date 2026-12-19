@@ -47,6 +47,12 @@ calvigil scan [flags] <path>
 | `--trust-project-rules` | | `false` | Allow Semgrep project-local rules |
 | `--format` | `-f` | `table` | Output format |
 | `--output` | `-o` | stdout | Output file path |
+| `--prioritize` | | `false` | Rank findings using KEV, EPSS, reachability, scope, exposure and fix availability |
+| `--environment` | | `unknown` | Deployment context for priority scoring |
+| `--fail-on-priority` | | disabled | Fail at or above `critical`, `high`, `medium` or `low` |
+| `--minimum-package-age` | | disabled | Minimum npm and Python release age, for example `72h` |
+| `--package-age-policy` | | `warn` | Choose `warn`, `require-approval` or `block` |
+| `--package-age-exceptions` | | none | Trusted JSON file with approved, expiring release exceptions |
 | `--severity` | `-s` | all | Minimum severity filter |
 | `--verbose` | `-v` | `false` | Verbose output |
 | `--no-cache` | | `false` | Disable vulnerability cache |
@@ -54,6 +60,10 @@ calvigil scan [flags] <path>
 | `--offline` | | `false` | Avoid network calls; parse local inventory and run local checks only |
 
 ---
+
+## Release checks
+
+See [release checks]({% link commands/release-checks.md %}) for examples, network access, CI decisions and exception handling.
 
 ## Examples
 

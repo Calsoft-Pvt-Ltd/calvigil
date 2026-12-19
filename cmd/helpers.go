@@ -10,14 +10,24 @@ import (
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/matcher"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/models"
 	"github.com/Calsoft-Pvt-Ltd/calvigil/internal/reporter"
+	"github.com/spf13/cobra"
 )
+
+func priorityFlags(cmd *cobra.Command, o *models.PriorityOptions) {
+	cmd.Flags().BoolVar(&o.Enabled, "prioritize", false, "rank findings using KEV, EPSS and deployment context")
+	cmd.Flags().StringVar(&o.Environment, "environment", "unknown", "deployment exposure for --prioritize (production, staging, development, unknown)")
+	cmd.Flags().StringVar(&o.FailOn, "fail-on-priority", "", "fail CI at or above this priority before severity filtering (critical, high, medium, low)")
+}
 
 // writeReport writes scan results using the given reporter to the specified
 // output file, or stdout if outputFile is empty.
 func writeReport(rep reporter.Reporter, result *models.ScanResult, outputFile string) error {
-	return reporter.WriteOutput(outputFile, func(w io.Writer) error {
+	if err := reporter.WriteOutput(outputFile, func(w io.Writer) error {
 		return rep.Report(result, w)
-	})
+	}); err != nil {
+		return err
+	}
+	return result.PolicyError()
 }
 
 // filterVulnsBySeverity filters vulnerabilities to only include those at or above

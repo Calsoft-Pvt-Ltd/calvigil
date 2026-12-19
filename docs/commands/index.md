@@ -30,6 +30,8 @@ calvigil provides scan commands, supply-chain analysis, Enterprise upload, and c
 
 ---
 
+See [release checks]({% link commands/release-checks.md %}) for registry cooldowns and priority gates across scan commands.
+
 ## Global Flags
 
 These flags are available on all scan commands:

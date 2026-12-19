@@ -292,7 +292,7 @@ pre{font-family:JetBrainsMono,Menlo,monospace;font-size:7.2px;background:var(--n
     <div>
       <div class="eyebrow">{{.Gate.Label}}</div>
       <div class="gate-title">{{.Gate.Status}} <span class="badge {{.Gate.Class}} mono">{{.Gate.Badge}}</span></div>
-      <p class="gate-body">{{.Gate.Body}}</p>
+      <p class="gate-body">{{.Gate.Body}}</p>{{if .PolicySummary}}<p>{{.PolicySummary}}</p>{{end}}
       <div class="gate-actions"><div class="eyebrow">Required before release</div><ul>{{range .Gate.Actions}}<li>{{.}}</li>{{end}}</ul></div>
     </div>
   </div>
@@ -311,6 +311,7 @@ pre{font-family:JetBrainsMono,Menlo,monospace;font-size:7.2px;background:var(--n
       {{range .Summary.SeveritySlices}}
       <div class="dist-row"><div><span class="dot {{.Class}}"></span>{{.Label}}</div><strong>{{.Count}}</strong><span class="muted">{{printf "%.1f%%" .Percent}}</span><div></div></div>
       {{end}}
+      {{if .ImageSummary}}<p>{{.ImageSummary}}</p>{{end}}
       <div class="facts">
         <div class="fact"><div class="label">Scanned</div><div class="value">{{.ScannedAt}}</div></div>
         <div class="fact"><div class="label">Duration</div><div class="value">{{.Duration}}</div></div>
@@ -417,6 +418,8 @@ pre{font-family:JetBrainsMono,Menlo,monospace;font-size:7.2px;background:var(--n
   {{range .Warnings}}
   <div class="signal-card high"><div class="signal-title"><span class="badge high">Warning</span><span>{{.}}</span></div></div>
   {{else}}<div class="empty">No scanner warnings were reported.</div>{{end}}
+  {{if .PolicyEvidence}}<h2>Policy evidence and recommended actions</h2>
+  {{range .PolicyEvidence}}<div class="signal-card">{{.}}</div>{{end}}{{end}}
 </section>
 </main>
 </body>

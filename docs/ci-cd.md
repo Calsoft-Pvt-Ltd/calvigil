@@ -217,19 +217,36 @@ jobs:
           path: report.html
 ```
 
+### Check dependency age before installation
+
+Place this step after installing Calvigil and before running package installers. Change `block` to `warn` for an initial rollout. Keep exception files in a protected CI location controlled by reviewers.
+
+```yaml
+      - name: Hold recent or undated dependencies
+        run: |
+          calvigil scan . --skip-deps --skip-ai --skip-semgrep \
+            --minimum-package-age 72h --package-age-policy block \
+            --format json --output cooldown.json
+      - name: Install approved dependencies
+        run: npm ci
+```
+
 ### Container image scan after build
+
+Install a checksum-verified [Syft release](https://github.com/anchore/syft/releases) on the runner first. The local priority decision uses all findings. The upload step can still publish the evidence if the priority gate fails. For a separate coverage gate, use the [JSON coverage check]({% link commands/scan-image.md %}). See [release checks]({% link commands/release-checks.md %}) for network and approval requirements.
 
 ```yaml
       - name: Build image
-        run: docker build -t myapp:${{ github.sha }} .
-
-      - name: Install syft
-        run: curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh -s -- -b /usr/local/bin
+        run: docker build -t "myapp:$GITHUB_SHA" .
 
       - name: Scan image
-        run: calvigil scan-image myapp:${{ github.sha }} --severity high --format sarif --output image.sarif
+        run: |
+          calvigil scan-image "myapp:$GITHUB_SHA" --os-scan --recommend-fixes \
+            --prioritize --environment production --fail-on-priority high \
+            --format sarif --output image.sarif
 
-      - uses: github/codeql-action/upload-sarif@v3
+      - uses: github/codeql-action/upload-sarif@v4
+        if: always() && hashFiles('image.sarif') != ''
         with:
           sarif_file: image.sarif
           category: container-image

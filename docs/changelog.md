@@ -15,9 +15,14 @@ All notable changes to calvigil are documented here.
 ## [Unreleased]
 
 ### Added
+- `scan-image --os-scan --recommend-fixes` checks Debian, Ubuntu and Alpine advisories by source package and release, recognizes backported fixes and reports lifecycle, coverage and base upgrade guidance.
+- `scan --minimum-package-age` checks npm and Python lockfile publication dates, with warning, approval and blocking policies plus scoped, expiring exceptions.
+- `--prioritize`, `--environment` and `--fail-on-priority` add shared KEV and EPSS ranking and opt-in CI thresholds to source, binary and image scans. Reports preserve severity and explain decisions.
+- Docker archive smoke testing and regressions for vendor revisions, cooldown boundaries, approval expiry, missing intelligence and report compatibility.
 - Portable `install.sh` installer for macOS and Linux GitHub Release tarballs, with OS/architecture detection, pinned release support, custom install directory support, and SHA256 verification against `checksums-sha256.txt`.
 
 ### Changed
+- Bound Syft output, advisory requests and registry lookups. Report OS coverage gaps even when no vulnerabilities match the severity filter.
 - Release checksum generation is deterministic and installation docs now use the installer or versioned release asset names.
 
 ---

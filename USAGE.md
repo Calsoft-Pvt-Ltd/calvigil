@@ -306,6 +306,12 @@ calvigil scan [path] [flags]
 |------|-------|---------|-------------|
 | `--format` | `-f` | `table` | Output format: `table`, `json`, `sarif`, `cyclonedx`, `openvex`, `spdx`, `html`, `pdf` |
 | `--output` | `-o` | stdout | Write output to a file |
+| `--minimum-package-age` | | disabled | Minimum npm and Python release age, for example `72h` |
+| `--package-age-policy` | | `warn` | Choose `warn`, `require-approval` or `block` |
+| `--package-age-exceptions` | | none | Trusted JSON file with approved, expiring release exceptions |
+| `--prioritize` | | `false` | Rank findings using KEV, EPSS, reachability, scope, exposure and fix availability |
+| `--environment` | | `unknown` | Deployment context for priority scoring |
+| `--fail-on-priority` | | disabled | Fail at or above `critical`, `high`, `medium` or `low` |
 | `--severity` | `-s` | (all) | Minimum severity filter: `critical`, `high`, `medium`, `low` |
 | `--skip-ai` | — | `false` | Skip AI code analysis (dependency scan only) |
 | `--skip-deps` | — | `false` | Skip dependency scan (code analysis only) |
@@ -325,6 +331,8 @@ calvigil scan [path] [flags]
 | `--verbose` | `-v` | `false` | Show detailed progress output |
 
 ---
+
+See [release checks](docs/commands/release-checks.md) for pre-install examples, protected exception files, priority bands and CI exit codes.
 
 ### `scan-image`
 
@@ -346,6 +354,12 @@ calvigil scan-image <image> [flags]
 |------|-------|---------|-------------|
 | `--format` | `-f` | `table` | Output format: `table`, `json`, `sarif`, `cyclonedx`, `openvex`, `spdx`, `html`, `pdf` |
 | `--output` | `-o` | stdout | Write output to a file |
+| `--os-scan` | | `false` | Check Debian, Ubuntu and Alpine release support and advisories |
+| `--recommend-fixes` | | `false` | Enable OS checks and recommend base updates when supported by evidence |
+| `--offline` | | `false` | Skip advisory requests and retain inventory and lifecycle checks |
+| `--prioritize` | | `false` | Rank findings using KEV, EPSS, reachability, scope, exposure and fix availability |
+| `--environment` | | `unknown` | Deployment context for priority scoring |
+| `--fail-on-priority` | | disabled | Fail at or above `critical`, `high`, `medium` or `low` |
 | `--severity` | `-s` | (all) | Minimum severity filter: `critical`, `high`, `medium`, `low` |
 | `--verbose` | `-v` | `false` | Show detailed progress output |
 
@@ -485,6 +499,9 @@ calvigil scan-binary <path> [flags]
 |------|-------|---------|-------------|
 | `--format` | `-f` | `table` | Output format: `table`, `json`, `sarif`, `cyclonedx`, `openvex`, `spdx`, `html`, `pdf` |
 | `--output` | `-o` | stdout | Write output to a file |
+| `--prioritize` | | `false` | Rank findings using KEV, EPSS, reachability, scope, exposure and fix availability |
+| `--environment` | | `unknown` | Deployment context for priority scoring |
+| `--fail-on-priority` | | disabled | Fail at or above `critical`, `high`, `medium` or `low` |
 | `--severity` | `-s` | (all) | Minimum severity filter: `critical`, `high`, `medium`, `low` |
 | `--verbose` | `-v` | `false` | Show detailed progress output |
 
@@ -1674,19 +1691,21 @@ calvigil scan-image dir:/path/to/rootfs
 
 ### Image Supported Ecosystems
 
-The image scanner maps syft artifact types to vulnerability ecosystems:
+Run `calvigil scan-image myapp:1.0 --os-scan --recommend-fixes --prioritize --environment production` to separate application dependencies from OS packages. See [image scanning](docs/commands/scan-image.md) for coverage states, lifecycle dates and vendor backports.
+
+The image scanner maps Syft artifact types to vulnerability ecosystems.
 
 | Syft Type | Ecosystem | Database |
 |-----------|-----------|----------|
-| `npm` | npm | OSV, OSS Index, NVD, GitHub Advisory |
-| `python`, `pip`, `wheel` | PyPI | OSV, OSS Index, NVD, GitHub Advisory |
-| `go-module` | Go | OSV, OSS Index, NVD, GitHub Advisory |
-| `java-archive`, `maven` | Maven | OSV, OSS Index, NVD, GitHub Advisory |
+| `npm` | npm | OSV, NVD, GitHub Advisory |
+| `python`, `pip`, `wheel` | PyPI | OSV, NVD, GitHub Advisory |
+| `go-module` | Go | OSV, NVD, GitHub Advisory |
+| `java-archive`, `maven` | Maven | OSV, NVD, GitHub Advisory |
 | `gem` | RubyGems | OSV |
 | `rust-crate` | crates.io | OSV |
-| `deb` | DEB (Debian) | OSV |
-| `apk` | APK (Alpine) | OSV |
-| `rpm` | RPM (RHEL/CentOS) | OSV |
+| `deb` | DEB (Debian or Ubuntu) | Release-specific OSV with `--os-scan` |
+| `apk` | APK (Alpine) | Release-specific OSV with `--os-scan` |
+| `rpm` | RPM (RHEL/CentOS) | Inventory only in OS mode |
 
 ---
 

@@ -31,6 +31,9 @@ builds start. The unit job retains the coverage profile for 30 days.
 | Dependency inventory | Manifest and lockfile parsers, direct and transitive packages, package URLs, licenses, integrity checks and consistency |
 | Advisory matching | Source selection, aggregation, severity, CVSS enrichment, KEV, reachability, cache separation and expiry |
 | Code analysis | Custom rule trust, test-file filtering, Semgrep output, AI provider selection, structured findings and offline behavior |
+| Distribution advisories | Debian, Ubuntu and Alpine source mapping, revision ordering, epochs, mixed formats, unknown and EOL support, isolated matchers, bounded extraction and cancellation |
+| Dependency cooldown | npm and PyPI timestamps, exact threshold, missing and future dates, warning and enforcing modes, scoped approvals, duplicate and expired entries, offline operation |
+| Prioritization | Shared bands, KEV and CVE aliases, current and stale EPSS, context ordering, failed feeds, preserved severity, policy checks before filtering and reports on failure |
 | Specialized scanners | IaC and Helm findings, license risks, compiled Go inventory, archive parsing, Syft inventory and missing tools |
 | Supply Chain Guard | Scan two local inventories, compare reports, verify new and downgraded dependencies and the resulting decision |
 | Reports | Table, JSON, SARIF, CycloneDX, OpenVEX, SPDX, HTML and Chrome PDF output, private file replacement and failure safety |
@@ -43,6 +46,8 @@ tenant or provider credentials. Some license tests query public registries and
 can skip if those services are unreachable. Check the verbose test log for
 skips. Use the [manual suite](docs/MANUAL_TEST_SUITE.md) for release checks
 against installed tools, real registries, live providers and a test tenant.
+
+The [Docker workflow](.github/workflows/docker-publish.yml) also saves the built Linux image and scans it with a pinned, checksum-verified Syft binary. The non-root container uses read-only mounts with networking disabled. The check requires an Alpine inventory, an OS package origin and zero online checks. Local tests use synthetic vendor advisories and package registries. The cancellation tests use goleak to check that Syft monitoring, package age lookups and advisory workers exit after failure or cancellation.
 
 ## Detailed test cases
 
